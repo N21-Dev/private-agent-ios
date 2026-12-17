@@ -18,13 +18,33 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
+      - name: Pick available iPhone simulator
+        id: sim
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+import json,sys
+d=json.load(sys.stdin)["devices"]
+cands=[]
+for runtime,devs in d.items():
+    if "iOS" not in runtime: continue
+    for dev in devs:
+        if dev.get("isAvailable") and "iPhone" in dev.get("name",""):
+            cands.append((runtime, dev["name"], dev["udid"]))
+if not cands: raise SystemExit("no iPhone simulator found")
+cands.sort()
+print(cands[0][2])
+')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          echo "Using simulator $UDID"
+
       - name: Run unit tests
         run: |
           set -euo pipefail
           xcodebuild test \
             -project PrivateAgent.xcodeproj \
             -scheme PrivateAgent \
-            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
