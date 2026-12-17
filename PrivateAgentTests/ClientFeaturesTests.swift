@@ -13,8 +13,30 @@ final class ClientFeaturesTests: XCTestCase {
 
     func testAcceptsOnlyWebAddresses() {
         XCTAssertEqual("https://example.com/news", Endpoint.webAddress(" example.com/news "))
+        XCTAssertEqual("https://[::1]/news", Endpoint.webAddress("[::1]/news"))
+        XCTAssertEqual("https://[::1]:8443?q=12:30", Endpoint.webAddress("https://[::1]:8443?q=12:30"))
+        XCTAssertEqual("https://example.com/?to=https://example.org", Endpoint.webAddress("example.com/?to=https://example.org"))
         for url in ["file:///data", "http://example.com", "javascript:alert(1)", "https://u@example.com"] {
             XCTAssertNil(Endpoint.webAddress(url), url)
+        }
+    }
+
+    func testServiceRequiresHTTPSRoot() throws {
+        XCTAssertEqual(try Endpoint.normalize(" https://nas.local:8443/ \n"), "https://nas.local:8443")
+        XCTAssertEqual(try Endpoint.normalize("https://[2001:db8::1]/"), "https://[2001:db8::1]")
+        XCTAssertEqual(try Endpoint.normalize("https://[::1]:65535"), "https://[::1]:65535")
+        for input in ["nas.local", "https://nas.local/v1", "https://nas.local//", "https://nas.local/?x=1",
+                      "https://nas.local/#fragment", "https://nas.local/%2F"] {
+            XCTAssertThrowsError(try Endpoint.normalize(input), input)
+        }
+    }
+
+    func testRejectsInvalidHostsCredentialsAndPorts() {
+        for input in ["", "https://", "http://example.org", "https://bad host", "https://user:pass@example.org",
+                      "https://example.org:0", "https://example.org:65536", "https://example.org:",
+                      "https://example.org:abc", "https://[::1]:70000"] {
+            XCTAssertThrowsError(try Endpoint.normalize(input), input)
+            XCTAssertNil(Endpoint.webAddress(input), input)
         }
     }
 

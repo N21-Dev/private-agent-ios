@@ -46,7 +46,8 @@ final class AgentStore: ObservableObject {
     var modelIds: [String] {
         var seen = Set<String>()
         var result: [String] = []
-        let combined = models + Array(presets.entries.keys) + (selectedSession?.model.map { [$0] } ?? [])
+        var combined = models + Array(presets.entries.keys)
+        if let model = selectedSession?.model { combined.append(model) }
         for id in combined where !id.isBlank && !seen.contains(id) {
             seen.insert(id)
             result.append(id)

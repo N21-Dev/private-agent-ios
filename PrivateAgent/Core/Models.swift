@@ -206,41 +206,43 @@ final class PresetsStore: ObservableObject {
 // MARK: - 端点校验（对照 normalizeEndpoint / webAddress）
 
 enum Endpoint {
+    private static func httpsComponents(_ value: String) -> URLComponents? {
+        guard let comps = URLComponents(string: value),
+              comps.scheme?.lowercased() == "https",
+              let host = comps.host, !host.isEmpty,
+              host.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
+              host.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\?#@")) == nil,
+              comps.url != nil else { return nil }
+        if comps.rangeOfPort != nil {
+            guard let port = comps.port, (1...65535).contains(port) else { return nil }
+        }
+        return comps
+    }
+
     static func normalize(_ input: String) throws -> String {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let comps = URLComponents(string: trimmed),
-              let scheme = comps.scheme, scheme.lowercased() == "https",
-              let host = comps.host, !host.isEmpty else {
-            throw ApiError("请输入 HTTPS 地址")
+        guard var comps = httpsComponents(trimmed) else {
+            throw ApiError("请输入有效的 HTTPS 地址和端口")
         }
         if comps.user != nil || comps.password != nil || comps.query != nil || comps.fragment != nil {
             throw ApiError("地址不能包含账号、查询参数或片段")
         }
-        let path = comps.path
+        let path = comps.percentEncodedPath
         if !path.isEmpty && path != "/" {
             throw ApiError("只填写服务根地址")
         }
-        var result = trimmed
-        while result.hasSuffix("/") { result.removeLast() }
+        comps.path = ""
+        guard let result = comps.string else { throw ApiError("无效地址") }
         return result
     }
 
     static func webAddress(_ input: String) -> String? {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        let candidate = value.contains("://") ? value : "https://\(value)"
-        guard let comps = URLComponents(string: candidate),
-              let scheme = comps.scheme, scheme.lowercased() == "https",
-              let host = comps.host, !host.isEmpty,
+        let prefix = value.prefix { !"/?#".contains($0) }
+        let candidate = value.dropFirst(prefix.count).hasPrefix("//") && prefix.hasSuffix(":")
+            ? value : "https://\(value)"
+        guard let comps = httpsComponents(candidate),
               comps.user == nil, comps.password == nil else { return nil }
-        // 拒绝形如 https://javascript:alert(1) 的非法 authority
-        if let range = candidate.range(of: "://") {
-            let rest = candidate[range.upperBound...]
-            let authority = rest.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
-            if let colon = authority.lastIndex(of: ":") {
-                let port = authority[authority.index(after: colon)...]
-                if port.isEmpty || !port.allSatisfy({ $0.isNumber }) { return nil }
-            }
-        }
         return comps.string
     }
 }
