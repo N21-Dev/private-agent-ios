@@ -1,6 +1,7 @@
 import BackgroundTasks
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 @main
 struct PrivateAgentApp: App {
@@ -21,18 +22,20 @@ struct PrivateAgentApp: App {
                 RootView()
                     .environment(\.palette, palette)
                     .tint(palette.primary)
-            }
-            .sheet(item: $router.browserRoute) { route in
-                BrowserScreen(initial: route.url) { router.browserRoute = nil }
-            }
-            .sheet(item: $router.documentRoute) { route in
-                DocumentViewer(url: route.url) { router.documentRoute = nil }
-            }
-            .sheet(isPresented: $picker.picking) {
-                DocumentPickerSheet { url in
-                    picker.picking = false
-                    router.openDocument(url)
-                }
+                    .sheet(item: $router.browserRoute) { route in
+                        BrowserScreen(initial: route.url) { router.browserRoute = nil }
+                            .environment(\.palette, palette)
+                    }
+                    .sheet(item: $router.documentRoute) { route in
+                        DocumentViewer(url: route.url) { router.documentRoute = nil }
+                            .environment(\.palette, palette)
+                    }
+                    .fileImporter(isPresented: $picker.picking, allowedContentTypes: [.item]) { result in
+                        switch result {
+                        case .success(let url): router.openDocument(url)
+                        case .failure: router.showToast("无法打开所选文件")
+                        }
+                    }
             }
         }
     }

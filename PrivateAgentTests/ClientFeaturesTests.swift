@@ -71,6 +71,7 @@ final class ClientFeaturesTests: XCTestCase {
     func testStopsOversizeReads() throws {
         let dir = FileManager.default.temporaryDirectory
         let out1 = dir.appendingPathComponent("limit-\(UUID().uuidString).tmp")
+        defer { try? FileManager.default.removeItem(at: out1) }
         FileManager.default.createFile(atPath: out1.path, contents: nil)
         let result = OutputStream(url: out1, append: false)!
         result.open()
@@ -81,6 +82,7 @@ final class ClientFeaturesTests: XCTestCase {
         XCTAssertEqual(100, (try? Data(contentsOf: out1).count))
 
         let out2 = dir.appendingPathComponent("limit-\(UUID().uuidString).tmp")
+        defer { try? FileManager.default.removeItem(at: out2) }
         FileManager.default.createFile(atPath: out2.path, contents: nil)
         let result2 = OutputStream(url: out2, append: false)!
         result2.open()
@@ -88,6 +90,34 @@ final class ClientFeaturesTests: XCTestCase {
         input2.open()
         XCTAssertThrowsError(try copyLimited(from: input2, to: result2, limit: 100))
         result2.close()
+    }
+
+    func testDocumentFormatsAndLimits() throws {
+        func format(_ name: String) throws -> PreviewFormat {
+            try PreviewFormat(url: URL(fileURLWithPath: name))
+        }
+        XCTAssertEqual(try format("Notes.MD"), .markdown)
+        XCTAssertEqual(try format("notes.markdown").limit, 512 * 1024)
+        XCTAssertEqual(try format("notes.txt"), .text)
+        XCTAssertEqual(try format("report.PDF").limit, 48 * 1024 * 1024)
+        XCTAssertEqual(try format("report.docx").limit, 20 * 1024 * 1024)
+        XCTAssertEqual(try format("legacy.doc"), .word)
+        XCTAssertThrowsError(try format("archive.zip"))
+    }
+
+    func testPreviewCleanupPreservesOriginal() async throws {
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).md")
+        defer { try? FileManager.default.removeItem(at: source) }
+        let body = String(repeating: "## 标题\n", count: 3000)
+        try Data(body.utf8).write(to: source)
+        let file = try await PreviewFile.prepare(source)
+        XCTAssertTrue(file.markdown)
+        XCTAssertEqual(file.text, body)
+        XCTAssertNotEqual(file.url, source)
+        XCTAssertEqual(file.url.lastPathComponent, source.lastPathComponent)
+        file.remove()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.url.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
     }
 
     func testParsesMessageSnapshot() throws {

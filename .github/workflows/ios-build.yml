@@ -22,7 +22,13 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+          echo "4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  xcodegen.zip" | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -46,7 +52,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            | tee test.log
+            2>&1 | tee test.log
 
       - name: Archive (unsigned)
         run: |
@@ -61,7 +67,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            | tee build.log
+            2>&1 | tee build.log
           test -d build/PrivateAgent.xcarchive/Products/Applications/PrivateAgent.app
 
       - name: Package unsigned IPA
@@ -81,7 +87,7 @@ jobs:
           test "$(plutil -extract CFBundleVersion raw "$plist")" = "${{ github.run_number }}"
           echo "App version $(plutil -extract CFBundleShortVersionString raw "$plist")"
 
-      - name: Upload logs on failure
+      - name: Report compiler and test errors
         if: failure()
         run: |
           for log in test.log build.log; do

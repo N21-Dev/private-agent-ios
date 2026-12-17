@@ -5,29 +5,13 @@ import SwiftUI
 /// 每秒刷新一次经过秒数（对照 elapsedTime composable）
 struct ElapsedTicker<Content: View>: View {
     let start: Double
-    let content: (Int) -> Content
-    @State private var seconds = 0
+    @ViewBuilder let content: (Int) -> Content
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        content(seconds)
-            .onAppear { tick() }
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active { tick() }
-            }
-            .task(id: start) {
-                while !Task.isCancelled {
-                    let elapsedMs = max(0.0, (ProcessInfo.processInfo.systemUptime - start) * 1000)
-                    seconds = Int(elapsedMs) / 1000
-                    let waitMs = 1000 - Int(elapsedMs) % 1000
-                    try? await Task.sleep(nanoseconds: UInt64(max(1, waitMs)) * 1_000_000)
-                }
-            }
-    }
-
-    private func tick() {
-        let elapsedMs = max(0.0, (ProcessInfo.processInfo.systemUptime - start) * 1000)
-        seconds = Int(elapsedMs) / 1000
+        TimelineView(.animation(minimumInterval: 1, paused: scenePhase != .active)) { _ in
+            content(max(0, Int(ProcessInfo.processInfo.systemUptime - start)))
+        }
     }
 }
 
@@ -71,50 +55,50 @@ struct RunHeaderView: View {
     @State private var sampledAt = ProcessInfo.processInfo.systemUptime
 
     private var running: Bool { message.status.inProgress }
+    private var available: Bool { !message.steps.isEmpty }
 
     private var displayStatus: String {
-        if running {
-            let base = message.elapsedSeconds ?? 0
-            return statusName(message.status) + " · 已运行 \(base) 秒"
-        }
         let seconds = message.elapsedSeconds.map { " · 已运行 \($0) 秒" } ?? ""
         return statusName(message.status) + seconds
     }
 
     var body: some View {
-        let available = !message.steps.isEmpty
         VStack(spacing: 0) {
-            Group {
-                if running {
-                    ElapsedTicker(start: sampledAt) { seconds in
-                        let elapsed = (message.elapsedSeconds ?? 0) + seconds
-                        headerRow(available: available, status: statusName(message.status) + " · 已运行 \(elapsed) 秒")
-                    }
-                    .onChange(of: message.elapsedSeconds) { _, _ in sampledAt = ProcessInfo.processInfo.systemUptime }
-                } else {
-                    headerRow(available: available, status: displayStatus)
-                }
-            }
-            Reveal(open: open && available) {
-                HStack(alignment: .top, spacing: 0) {
-                    Rectangle().fill(c.outlineVariant).frame(width: 2)
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(message.steps.enumerated()), id: \.offset) { index, step in
-                            StepRowView(step: step, feedback: feedback)
-                                .id("\(message.id)-\(index)-\(step.tool ?? "")")
-                        }
-                    }
-                    .padding(.leading, 18)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.leading, 18)
-                .padding(.top, 6)
-                .padding(.bottom, 6)
-            }
+            statusHeader
+            Reveal(open: open && available) { stepList }
         }
     }
 
-    private func headerRow(available: Bool, status: String) -> some View {
+    @ViewBuilder
+    private var statusHeader: some View {
+        if running {
+            ElapsedTicker(start: sampledAt) { seconds in
+                headerRow(status: "\(statusName(message.status)) · 已运行 \((message.elapsedSeconds ?? 0) + seconds) 秒")
+            }
+            .onChange(of: message.elapsedSeconds) { _, _ in
+                sampledAt = ProcessInfo.processInfo.systemUptime
+            }
+        } else {
+            headerRow(status: displayStatus)
+        }
+    }
+
+    private var stepList: some View {
+        HStack(alignment: .top, spacing: 0) {
+            Rectangle().fill(c.outlineVariant).frame(width: 2)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(message.steps.indices, id: \.self) { index in
+                    StepRowView(step: message.steps[index], feedback: feedback)
+                }
+            }
+            .padding(.leading, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.leading, 18)
+        .padding(.vertical, 6)
+    }
+
+    private func headerRow(status: String) -> some View {
         Button {
             guard available else { return }
             feedback.expand(!open)
