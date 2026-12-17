@@ -7,59 +7,66 @@ struct ConnectionConfig: Equatable, Sendable {
     var token: String
 }
 
-final class ConnectionStore {
+protocol ConnectionStorage {
+    func load() -> ConnectionConfig
+    func save(_ config: ConnectionConfig) throws
+    func clear() throws
+}
+
+final class ConnectionStore: ConnectionStorage {
     private let defaults = UserDefaults.standard
     private let service = "dev.xiaoyn.privateagent.connection"
     private let account = "private_agent_access_token"
     private let urlKey = "connection.url"
 
-    func load() -> ConnectionConfig {
-        ConnectionConfig(url: defaults.string(forKey: urlKey) ?? "", token: readToken() ?? "")
-    }
-
-    func save(_ config: ConnectionConfig) {
-        defaults.set(config.url, forKey: urlKey)
-        writeToken(config.token)
-    }
-
-    func clear() {
-        defaults.removeObject(forKey: urlKey)
-        deleteToken()
-    }
-
-    private func readToken() -> String? {
-        let query: [String: Any] = [
+    private var key: [String: Any] {
+        [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
         ]
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess, let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
     }
 
-    private func writeToken(_ token: String) {
-        deleteToken()
-        guard let data = token.data(using: .utf8) else { return }
-        let attrs: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecValueData as String: data,
+    func load() -> ConnectionConfig {
+        let url = defaults.string(forKey: urlKey) ?? ""
+        let token = url.isEmpty ? "" : readToken(for: url) ?? ""
+        return ConnectionConfig(url: url, token: token)
+    }
+
+    func save(_ config: ConnectionConfig) throws {
+        let values: [String: Any] = [
+            kSecValueData as String: Data(config.token.utf8),
+            kSecAttrGeneric as String: Data(config.url.utf8),
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
         ]
-        SecItemAdd(attrs as CFDictionary, nil)
+        var status = SecItemUpdate(key as CFDictionary, values as CFDictionary)
+        if status == errSecItemNotFound {
+            let item = key.merging(values) { _, new in new }
+            status = SecItemAdd(item as CFDictionary, nil)
+        }
+        guard status == errSecSuccess else { throw ApiError("无法保存设备令牌，请解锁设备后重试") }
+        defaults.set(config.url, forKey: urlKey)
     }
 
-    private func deleteToken() {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-        ]
-        SecItemDelete(query as CFDictionary)
+    func clear() throws {
+        let status = SecItemDelete(key as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw ApiError("无法清除设备令牌，请解锁设备后重试")
+        }
+        defaults.removeObject(forKey: urlKey)
+    }
+
+    private func readToken(for url: String) -> String? {
+        var query = key
+        query[kSecReturnData as String] = true
+        query[kSecReturnAttributes as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess, let result = item as? [String: Any],
+              let data = result[kSecValueData as String] as? Data else { return nil }
+        // Entries created before endpoint binding have no generic attribute.
+        if let endpoint = result[kSecAttrGeneric as String] as? Data, endpoint != Data(url.utf8) { return nil }
+        return String(data: data, encoding: .utf8)
     }
 }

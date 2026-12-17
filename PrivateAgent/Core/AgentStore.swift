@@ -7,7 +7,8 @@ import UIKit
 final class AgentStore: ObservableObject {
     let feedback = HapticsEngine()
     let alerts: ReplyAlerts
-    private let store = ConnectionStore()
+    private let store: ConnectionStorage
+    private let makeClient: (ConnectionConfig) -> AgentApi
     private var api: AgentApi?
     private var previewHistory: [String: AgentSnapshot] = [:]
     private var drafts: [String: String] = [:]
@@ -20,9 +21,7 @@ final class AgentStore: ObservableObject {
     @Published var connected = false
     @Published var working = false
     @Published var notice = ""
-    @Published var location: MessageLocation? {
-        didSet { /* 位置只在选中会话内有效，切换会话时清空（见 selectSession） */ }
-    }
+    @Published var location: MessageLocation?
     @Published private(set) var selectedId = ""
 
     @Published var sessions: [AgentSession] = []
@@ -70,7 +69,10 @@ final class AgentStore: ObservableObject {
         return "未连接"
     }
 
-    init() {
+    init(store: ConnectionStorage = ConnectionStore(),
+         makeClient: @escaping (ConnectionConfig) -> AgentApi = { AgentApi(baseUrl: $0.url, token: $0.token) }) {
+        self.store = store
+        self.makeClient = makeClient
         let initial = store.load()
         config = initial
         alerts = .shared
@@ -95,7 +97,7 @@ final class AgentStore: ObservableObject {
         quotes = [:]
         previewHistory = [:]
         pendingMessage = nil
-        selectedId = ""
+        setSelected("")
         sessions = []
         models = []
         display(AgentSnapshot(messages: []))
@@ -112,7 +114,8 @@ final class AgentStore: ObservableObject {
     }
 
     private func setSelected(_ id: String) {
-        if selectedId != id { location = nil }
+        guard selectedId != id else { return }
+        location = nil
         selectedId = id
     }
 
@@ -130,40 +133,48 @@ final class AgentStore: ObservableObject {
             notice = "请输入访问令牌"
             return
         }
-        runAction(onError: { self.connected = false }) {
-            let newConfig = ConnectionConfig(url: endpoint, token: token.trimmingCharacters(in: .whitespacesAndNewlines))
-            self.store.save(newConfig)
-            if self.config != newConfig { self.clearWorkspace() }
-            self.config = newConfig
-            self.presets.load(endpoint)
-            self.connected = false
-            let client = AgentApi(baseUrl: endpoint, token: newConfig.token)
-            self.api = client
-            try await client.health()
-            try await self.loadRemote()
-            self.connected = true
-            self.feedback.confirm()
-            self.notice = "已连接"
-        }
+        let newConfig = ConnectionConfig(url: endpoint, token: token.trimmingCharacters(in: .whitespacesAndNewlines))
+        connect(newConfig, restoring: false)
     }
 
     func connectSaved() {
         let current = config
         if current.url.isBlank || current.token.isBlank { return }
-        runAction(onError: { self.connected = false }, silent: true) {
-            let client = AgentApi(baseUrl: current.url, token: current.token)
-            self.api = client
+        connect(current, restoring: true)
+    }
+
+    private func connect(_ candidate: ConnectionConfig, restoring: Bool) {
+        runAction(silent: restoring) {
+            let client = self.makeClient(candidate)
+            let switching = self.config != candidate
             try await client.health()
-            try await self.loadRemote()
+            let workspace = try await client.workspace(preferredId: switching ? "" : self.selectedId)
+            try Task.checkCancellation()
+            // Keep the previous connection and drafts until every read and the Keychain write succeed.
+            if !restoring { try self.store.save(candidate) }
+            if switching {
+                self.clearWorkspace()
+                self.config = candidate
+                self.presets.load(candidate.url)
+            }
+            self.api = client
+            self.apply(workspace)
             self.connected = true
+            if !restoring { self.feedback.confirm() }
             self.notice = "已连接"
         }
     }
 
     func disconnect() {
         if working { return }
+        do {
+            try store.clear()
+        } catch {
+            feedback.reject()
+            notice = error.localizedDescription
+            return
+        }
         cancelRefresh()
-        store.clear()
         config = ConnectionConfig(url: "", token: "")
         presets.load("")
         api = nil
@@ -222,21 +233,17 @@ final class AgentStore: ObservableObject {
 
     private func loadRemote() async throws {
         guard let client = api else { return }
-        let remoteSessions = try await client.sessions()
-        let remoteModels = try await client.models()
-        let next = remoteSessions.first { $0.id == selectedId } ?? remoteSessions.first
-        let snapshot: AgentSnapshot
-        if let next {
-            snapshot = try await client.snapshot(sessionId: next.id)
-        } else {
-            snapshot = AgentSnapshot(messages: [])
-        }
+        let workspace = try await client.workspace(preferredId: selectedId)
         try Task.checkCancellation()
-        if sessions != remoteSessions { sessions = remoteSessions }
-        if models != remoteModels { models = remoteModels }
-        setSelected(next?.id ?? "")
-        display(snapshot)
-        alerts.observe(id: selectedId, messages: snapshot.messages)
+        apply(workspace)
+    }
+
+    private func apply(_ workspace: RemoteWorkspace) {
+        if sessions != workspace.sessions { sessions = workspace.sessions }
+        if models != workspace.models { models = workspace.models }
+        setSelected(workspace.selectedId)
+        display(workspace.snapshot)
+        alerts.observe(id: selectedId, messages: workspace.snapshot.messages)
     }
 
     func newSession() {

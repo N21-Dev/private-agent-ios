@@ -95,6 +95,18 @@ struct ConnectionPage: View {
             endpoint = vm.config.url
             token = ""
         }
+        .onChange(of: vm.config) { _, config in
+            endpoint = config.url
+            token = ""
+            visible = false
+            validate = false
+        }
+        .onChange(of: vm.working) { _, working in
+            if !working && vm.connected && saved && token == vm.config.token {
+                token = ""
+                visible = false
+            }
+        }
         .overlay {
             if confirm {
                 ConfirmDialog(title: "清除连接信息？", text: "本机保存的地址、令牌和草稿会被清除。NAS 上的会话会保留。",

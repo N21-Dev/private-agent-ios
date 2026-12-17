@@ -42,15 +42,21 @@ private final class AgentConnectionDelegate: NSObject, URLSessionTaskDelegate {
     }
 }
 
+struct RemoteWorkspace: Sendable {
+    let sessions: [AgentSession]
+    let models: [String]
+    let selectedId: String
+    let snapshot: AgentSnapshot
+}
+
 final class AgentApi: Sendable {
     private let baseUrl: String
     private let token: String
     private let session: URLSession
 
-    init(baseUrl: String, token: String) {
+    init(baseUrl: String, token: String, configuration config: URLSessionConfiguration = .ephemeral) {
         self.baseUrl = baseUrl
         self.token = token
-        let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 10
         config.timeoutIntervalForResource = 20
         config.urlCache = nil
@@ -105,6 +111,19 @@ final class AgentApi: Sendable {
     func health() async throws {
         let result = try await request("GET", "/v1/health")
         if (result["status"] as? String) != "ok" { throw ApiError("服务未返回正常状态") }
+    }
+
+    func workspace(preferredId: String) async throws -> RemoteWorkspace {
+        let available = try await sessions()
+        let modelIds = try await models()
+        let next = available.first { $0.id == preferredId } ?? available.first
+        let history: AgentSnapshot
+        if let next {
+            history = try await snapshot(sessionId: next.id)
+        } else {
+            history = AgentSnapshot(messages: [])
+        }
+        return RemoteWorkspace(sessions: available, models: modelIds, selectedId: next?.id ?? "", snapshot: history)
     }
 
     func sessions() async throws -> [AgentSession] {

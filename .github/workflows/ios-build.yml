@@ -41,18 +41,38 @@ jobs:
           test -n "$UDID"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
           echo "Using simulator $UDID"
+          xcrun simctl boot "$UDID"
 
       - name: Run unit tests
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           xcodebuild test \
             -project PrivateAgent.xcodeproj \
             -scheme PrivateAgent \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
+            -parallel-testing-enabled NO \
+            -resultBundlePath TestResults.xcresult \
+            CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_IDENTITY=- \
             2>&1 | tee test.log
+
+      - name: Summarize simulator tests
+        if: always() && hashFiles('TestResults.xcresult/Info.plist') != ''
+        run: |
+          set -euo pipefail
+          xcrun xcresulttool get test-results summary --path TestResults.xcresult > test-results.json
+          python3 - <<'PY'
+          import json, os
+          with open("test-results.json") as f:
+              result = json.load(f)
+          summary = "XCTest: {passedTests} passed, {failedTests} failed, {skippedTests} skipped".format(**result)
+          print("::notice::" + summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              print(summary, file=out)
+          if not result["passedTests"] or result["failedTests"]:
+              raise SystemExit(1)
+          PY
 
       - name: Archive (unsigned)
         run: |
@@ -85,14 +105,18 @@ jobs:
           test "$(plutil -extract MinimumOSVersion raw "$plist")" = 17.0
           test "$(plutil -extract BGTaskSchedulerPermittedIdentifiers.0 raw "$plist")" = dev.xiaoyn.privateagent.refresh
           test "$(plutil -extract CFBundleVersion raw "$plist")" = "${{ github.run_number }}"
-          echo "App version $(plutil -extract CFBundleShortVersionString raw "$plist")"
+          version=$(plutil -extract CFBundleShortVersionString raw "$plist")
+          digest=$(shasum -a 256 PrivateAgent-unsigned.ipa | awk '{print $1}')
+          echo "PrivateAgent $version ($GITHUB_RUN_NUMBER), arm64, iOS 17.0+" >> "$GITHUB_STEP_SUMMARY"
+          echo "IPA SHA-256: \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::PrivateAgent $version ($GITHUB_RUN_NUMBER) arm64 IPA SHA-256 $digest"
 
       - name: Report compiler and test errors
         if: failure()
         run: |
           for log in test.log build.log; do
             if test -f "$log"; then
-              grep 'error:' "$log" | sort -u | head -30 | while IFS= read -r line; do
+              grep -Ei 'error:|Test Case .* failed|Failed to (launch|boot|install)|Testing failed|encountered an error' "$log" | sort -u | head -30 | while IFS= read -r line; do
                 printf '::error::%s\n' "$line"
               done
             fi
@@ -106,6 +130,7 @@ jobs:
           path: |
             test.log
             build.log
+            test-results.json
           if-no-files-found: ignore
 
       - name: Upload IPA

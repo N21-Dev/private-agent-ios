@@ -1,0 +1,92 @@
+import Combine
+import XCTest
+@testable import PrivateAgent
+
+private final class TestConnectionStore: ConnectionStorage {
+    private(set) var attempts = 0
+
+    func load() -> ConnectionConfig { ConnectionConfig(url: "", token: "") }
+    func save(_ config: ConnectionConfig) throws {
+        attempts += 1
+        throw ApiError("Save failed")
+    }
+    func clear() throws { XCTFail("Unexpected clear") }
+}
+
+private final class WorkspaceFixture: URLProtocol {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let url = request.url!
+        let body: String
+        switch url.path {
+        case "/v1/health": body = #"{"status":"ok"}"#
+        case "/v1/sessions": body = #"{"sessions":[{"id":"s1"},{"id":"s2"}]}"#
+        case "/v1/models": body = #"{"models":["example"]}"#
+        case "/v1/sessions/s1/snapshot" where url.host == "broken.example": body = "{}"
+        case "/v1/sessions/s1/snapshot", "/v1/sessions/s2/snapshot": body = #"{"messages":[]}"#
+        default:
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+private func fixtureClient(_ config: ConnectionConfig) -> AgentApi {
+    let session = URLSessionConfiguration.ephemeral
+    session.protocolClasses = [WorkspaceFixture.self]
+    return AgentApi(baseUrl: config.url, token: config.token, configuration: session)
+}
+
+final class ConnectionTests: XCTestCase {
+    func testWorkspaceKeepsSelectedSessionOrFallsBackToFirst() async throws {
+        let client = fixtureClient(ConnectionConfig(url: "https://nas.example", token: "fixture"))
+        let existing = try await client.workspace(preferredId: "s2")
+        let missing = try await client.workspace(preferredId: "other")
+        XCTAssertEqual(existing.selectedId, "s2")
+        XCTAssertEqual(missing.selectedId, "s1")
+        XCTAssertEqual(existing.models, ["example"])
+    }
+
+    @MainActor
+    func testFailedSwitchPreservesConversationAndUnsentInput() async {
+        let store = TestConnectionStore()
+        let vm = AgentStore(store: store, makeClient: fixtureClient)
+        let originalID = vm.selectedId
+        let history = vm.messages
+        let fix = MessageLocation.fromFix(latitude: 1, longitude: 2, obtainedAtMs: 1, nowMs: 2)
+        vm.draft = "draft"
+        vm.quote = "quote"
+        vm.location = fix
+        for (host, attempts) in [("broken.example", 0), ("nas.example", 1)] {
+            let finished = expectation(description: host)
+            let observation = vm.$working.dropFirst().first { !$0 }.sink { _ in finished.fulfill() }
+            vm.connect(url: "https://\(host)", token: "fixture")
+            await fulfillment(of: [finished], timeout: 5)
+            observation.cancel()
+            XCTAssertEqual(store.attempts, attempts)
+            XCTAssertFalse(vm.notice.isEmpty)
+            XCTAssertTrue(vm.isPreview)
+            XCTAssertEqual(vm.selectedId, originalID)
+            XCTAssertEqual(vm.messages, history)
+            XCTAssertEqual(vm.draft, "draft")
+            XCTAssertEqual(vm.quote, "quote")
+            XCTAssertEqual(vm.location, fix)
+        }
+    }
+
+    @MainActor
+    func testSelectedModelIsOneEntryEvenWhenMissingFromCatalog() async {
+        let vm = AgentStore(store: TestConnectionStore(), makeClient: fixtureClient)
+        vm.changeModel("local/model-01")
+        XCTAssertTrue(vm.modelIds.contains("local/model-01"))
+        vm.models.append("local/model-01")
+        XCTAssertEqual(vm.modelIds.filter { $0 == "local/model-01" }.count, 1)
+    }
+}
