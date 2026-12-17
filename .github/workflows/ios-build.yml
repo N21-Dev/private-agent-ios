@@ -22,19 +22,8 @@ jobs:
         id: sim
         run: |
           set -euo pipefail
-          UDID=$(xcrun simctl list devices available -j | python3 -c '
-import json,sys
-d=json.load(sys.stdin)["devices"]
-cands=[]
-for runtime,devs in d.items():
-    if "iOS" not in runtime: continue
-    for dev in devs:
-        if dev.get("isAvailable") and "iPhone" in dev.get("name",""):
-            cands.append((runtime, dev["name"], dev["udid"]))
-if not cands: raise SystemExit("no iPhone simulator found")
-cands.sort()
-print(cands[0][2])
-')
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; c=[(r,dev["name"],dev["udid"]) for r,devs in d.items() if "iOS" in r for dev in devs if dev.get("isAvailable") and "iPhone" in dev.get("name","")]; print(sorted(c)[0][2] if c else "")')
+          test -n "$UDID"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
           echo "Using simulator $UDID"
 
