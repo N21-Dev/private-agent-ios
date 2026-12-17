@@ -1,0 +1,77 @@
+name: PrivateAgent
+options:
+  bundleIdPrefix: dev.xiaoyn
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    MARKETING_VERSION: "0.4.1"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+targets:
+  PrivateAgent:
+    type: application
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: PrivateAgent
+    info:
+      path: PrivateAgent/Info.plist
+      properties:
+        CFBundleDisplayName: 私人助手
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleDevelopmentRegion: zh_CN
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIApplicationSupportsIndirectInputEvents: true
+        NSMicrophoneUsageDescription: 用于语音输入，将说的话转成文字填入输入框。
+        NSSpeechRecognitionUsageDescription: 用于把语音识别为文字填入输入框。
+        NSLocationWhenInUseUsageDescription: 用于获取一次大致位置，随消息一起发送。
+        UIBackgroundModes:
+          - fetch
+        BGTaskSchedulerPermittedIdentifiers:
+          - dev.xiaoyn.privateagent.refresh
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.xiaoyn.privateagent
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: PrivateAgent/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        DEVELOPMENT_TEAM: ""
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+  PrivateAgentTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: PrivateAgentTests
+    dependencies:
+      - target: PrivateAgent
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.xiaoyn.privateagent.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: ""
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        DEVELOPMENT_TEAM: ""
+schemes:
+  PrivateAgent:
+    build:
+      targets:
+        PrivateAgent: all
+        PrivateAgentTests: [test]
+    test:
+      targets:
+        - PrivateAgentTests

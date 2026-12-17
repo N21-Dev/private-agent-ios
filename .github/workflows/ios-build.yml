@@ -1,0 +1,76 @@
+name: iOS Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Run unit tests
+        run: |
+          set -euo pipefail
+          xcodebuild test \
+            -project PrivateAgent.xcodeproj \
+            -scheme PrivateAgent \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            | tee test.log
+
+      - name: Archive (unsigned)
+        run: |
+          set -euo pipefail
+          xcodebuild archive \
+            -project PrivateAgent.xcodeproj \
+            -scheme PrivateAgent \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/PrivateAgent.xcarchive \
+            MARKETING_VERSION=0.4.1 \
+            CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            | tee build.log
+          test -d build/PrivateAgent.xcarchive/Products/Applications/PrivateAgent.app
+
+      - name: Package unsigned IPA
+        run: |
+          set -euo pipefail
+          mkdir -p build/Payload
+          cp -R build/PrivateAgent.xcarchive/Products/Applications/PrivateAgent.app build/Payload/
+          cd build
+          zip -r PrivateAgent-unsigned.ipa Payload
+          file Payload/PrivateAgent.app/PrivateAgent
+          file Payload/PrivateAgent.app/PrivateAgent | grep -q arm64
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: |
+            test.log
+            build.log
+          if-no-files-found: ignore
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: PrivateAgent-unsigned-ipa
+          path: build/PrivateAgent-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
