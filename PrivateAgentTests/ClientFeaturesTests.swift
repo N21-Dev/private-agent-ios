@@ -30,9 +30,42 @@ final class ClientFeaturesTests: XCTestCase {
     func testAlertsOnlyAdvanceOnFinishedReplies() {
         let first = AgentMessage(id: "a", role: "assistant", content: "one")
         let second = AgentMessage(id: "b", role: "assistant", content: "two", status: "running")
-        let history = [first, AgentMessage(id: "u", role: "user", content: "hi"), second]
-        XCTAssertEqual("a", history.latestReply())
-        XCTAssertEqual("b", (history + [AgentMessage(id: "b", role: "assistant", content: "two", status: "completed")]).latestReply())
+        var history = [first, AgentMessage(id: "u", role: "user", content: "hi"), second]
+        let before = history.latestReply()
+        XCTAssertEqual("a", before)
+        XCTAssertFalse(history.hasNewReply(before: before))
+        history[2].status = "completed"
+        XCTAssertTrue(history.hasNewReply(before: before))
+        XCTAssertFalse(history.hasNewReply(before: history.latestReply()))
+        XCTAssertFalse(history.hasNewReply(before: "another-session"))
+        history.append(AgentMessage(id: "report", role: "assistant", content: "review"))
+        XCTAssertTrue(history.hasNewReply(before: "b"))
+    }
+
+    func testFirstReplyMustBeCompleteAndNonempty() {
+        var reply = AgentMessage(id: "a", role: "assistant", content: "answer")
+        XCTAssertTrue([reply].hasNewReply(before: ""))
+        for status in ["queued", "running", "failed", "cancelled"] {
+            reply.status = status
+            XCTAssertFalse([reply].hasNewReply(before: ""))
+        }
+        reply.status = "completed"
+        reply.content = " \n "
+        XCTAssertFalse([reply].hasNewReply(before: ""))
+    }
+
+    func testFollowLatestRespectsHistoryReadingAndKeyboard() {
+        let end = ChatViewport(frame: CGRect(x: 0, y: -400, width: 375, height: 1000), visibleHeight: 600)
+        let reading = ChatViewport(frame: CGRect(x: 0, y: -80, width: 375, height: 1000), visibleHeight: 600)
+        let longer = ChatViewport(frame: CGRect(x: 0, y: -400, width: 375, height: 1300), visibleHeight: 600)
+        let keyboard = ChatViewport(frame: CGRect(x: 0, y: -400, width: 375, height: 1000), visibleHeight: 320)
+        XCTAssertTrue(reading.shouldFollow(from: nil, preview: false))
+        XCTAssertFalse(reading.shouldFollow(from: nil, preview: true))
+        XCTAssertFalse(reading.shouldFollow(from: end, preview: false))
+        XCTAssertFalse(longer.shouldFollow(from: reading, preview: false))
+        XCTAssertTrue(longer.shouldFollow(from: end, preview: false))
+        XCTAssertTrue(keyboard.shouldFollow(from: end, preview: false))
+        XCTAssertFalse(end.shouldFollow(from: longer, preview: false))
     }
 
     func testStopsOversizeReads() throws {

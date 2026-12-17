@@ -338,7 +338,7 @@ struct PromptDialog: View {
                 Text(title).font(AppType.titleLarge).foregroundStyle(c.onSurface)
                 LabeledField(label: hint, text: Binding(
                     get: { value },
-                    set: { value = limit.map { n in String($0.prefix(n)) } ?? $0 }
+                    set: { input in value = limit.map { String(input.prefix($0)) } ?? input }
                 ), submitLabel: limit != nil ? .done : .send, onSubmit: {
                     if !value.trimmingCharacters(in: .whitespacesAndNewlines).isBlank {
                         onSubmit(value.trimmingCharacters(in: .whitespacesAndNewlines))

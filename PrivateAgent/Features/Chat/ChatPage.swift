@@ -7,11 +7,9 @@ struct ChatPage: View {
     @Environment(\.palette) private var c
     @ObservedObject var vm: AgentStore
     let typingOnly: Bool
-    let onAgents: () -> Void
     let onModels: () -> Void
     let onSettings: () -> Void
 
-    @State private var previousLastId: String? = nil
     @State private var focusToken = 0
 
     private var last: AgentMessage? { vm.messages.last }
@@ -32,13 +30,14 @@ struct ChatPage: View {
                         }
                     } else {
                         MessageList(vm: vm, focusToken: $focusToken)
+                            .id(vm.selectedId)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                 if vm.selectedSession != nil && (vm.connected || vm.isPreview) {
                     Composer(vm: vm, compact: compact, oneLine: oneLine, showInlineTools: showInlineTools,
-                             focusToken: focusToken, agents: onAgents, models: onModels)
+                             focusToken: focusToken, models: onModels)
                         .id(vm.selectedId)
                 } else if !vm.working {
                     let hasService = vm.connected
@@ -48,7 +47,6 @@ struct ChatPage: View {
                     .padding(20)
                 }
             }
-            .onChange(of: last?.id) { _, _ in handleAutoScroll() }
         }
     }
 
@@ -73,30 +71,41 @@ struct ChatPage: View {
             .frame(maxHeight: .infinity, alignment: .center)
     }
 
-    private func handleAutoScroll() {
-        guard let last else { return }
-        if last.id != previousLastId {
-            previousLastId = last.id
-        }
-    }
 }
 
 // MARK: - 消息列表
 
+struct ChatViewport: Equatable, Sendable {
+    let contentHeight: CGFloat
+    let visibleHeight: CGFloat
+    let atBottom: Bool
+
+    init(frame: CGRect, visibleHeight: CGFloat) {
+        self.contentHeight = frame.height
+        self.visibleHeight = visibleHeight
+        atBottom = frame.maxY <= visibleHeight + 12
+    }
+
+    func shouldFollow(from previous: ChatViewport?, preview: Bool) -> Bool {
+        guard !atBottom, visibleHeight > 0 else { return false }
+        guard let previous else { return !preview }
+        // A growing reply or a keyboard resize can move the bottom without a swipe.
+        return previous.atBottom && (contentHeight != previous.contentHeight || visibleHeight != previous.visibleHeight)
+    }
+}
+
 private struct MessageList: View {
     @Environment(\.palette) private var c
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var vm: AgentStore
     @Binding var focusToken: Int
 
-    @State private var scrollTarget: String = "bottom"
-    @State private var showJump = false
-    @State private var previousLastId: String? = nil
-    @State private var previousCount = 0
-    @State private var lastBottomY: CGFloat = 0
+    @Namespace private var bottom
+    @State private var viewport: ChatViewport?
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            ScrollViewReader { proxy in
+        ScrollViewReader { proxy in
+            ZStack(alignment: .bottom) {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 24) {
                         ForEach(vm.messages) { msg in
@@ -113,63 +122,45 @@ private struct MessageList: View {
                             }
                             .id(msg.id)
                         }
-                        Color.clear.frame(height: 1).id("bottom")
                     }
                     .padding(.leading, 20)
                     .padding(.trailing, 20)
                     .padding(.top, 16)
-                    .padding(.bottom, 8)
-                }
-                .onAppear {
-                    onJump(false)
-                    if !vm.isPreview, let last = vm.messages.last {
-                        proxy.scrollTo(last.id, anchor: .bottom)
-                    }
-                    previousLastId = vm.messages.last?.id
-                    previousCount = vm.messages.count
-                }
-                .onChange(of: vm.messages.last?.id) { _, newId in
-                    guard let newId, newId != previousLastId else { return }
-                    let last = vm.messages.last
-                    let isFirst = previousLastId == nil
-                    if (isFirst && !vm.isPreview) || last?.role == "user" {
-                        withAnimation(.easeOut(duration: 0.25)) {
-                            proxy.scrollTo(newId, anchor: .bottom)
+                    .onGeometryChange(for: ChatViewport.self) { geo in
+                        ChatViewport(frame: geo.frame(in: .scrollView),
+                                     visibleHeight: geo.bounds(of: .scrollView)?.height ?? 0)
+                    } action: { current in
+                        guard current.visibleHeight > 0 else { return }
+                        let follow = current.shouldFollow(from: viewport, preview: vm.isPreview)
+                        viewport = current
+                        if follow {
+                            proxy.scrollTo(bottom, anchor: .bottom)
                         }
                     }
-                    previousLastId = newId
+                    Color.clear.frame(height: 8).id(bottom).accessibilityHidden(true)
                 }
-                .onChange(of: vm.messages.count) { _, count in
-                    if count > previousCount {
-                        onJump(count > 8)
+                .onChange(of: vm.messages.last(where: { $0.role == "user" })?.id) { _, id in
+                    if id != nil { proxy.scrollTo(bottom, anchor: .bottom) }
+                }
+                if viewport?.atBottom == false {
+                    Button {
+                        vm.feedback.select()
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+                            proxy.scrollTo(bottom, anchor: .bottom)
+                        }
+                    } label: {
+                        Image(systemName: AppIcon.arrowDownward)
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(c.onSecondaryContainer)
+                            .frame(width: 44, height: 44)
+                            .background(c.secondaryContainer, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
-                    previousCount = count
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("回到最新消息")
+                    .padding(.bottom, 8)
                 }
-                .onChange(of: vm.selectedId) { _, _ in
-                    previousLastId = vm.messages.last?.id
-                    previousCount = vm.messages.count
-                    onJump(false)
-                }
-            }
-            if showJump {
-                Button {
-                    onJump(false)
-                } label: {
-                    Image(systemName: AppIcon.arrowDownward)
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundStyle(c.onSecondaryContainer)
-                        .frame(width: 40, height: 40)
-                        .background(c.secondaryContainer, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("回到最新消息")
-                .padding(.bottom, 8)
             }
         }
-    }
-
-    private func onJump(_ visible: Bool) {
-        showJump = visible
     }
 }
 
@@ -249,7 +240,7 @@ struct AnswerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            RunHeaderView(message: message, feedback: feedback)
+            RunHeaderView(feedback: feedback, message: message)
             if !message.content.isBlank {
                 Spacer().frame(height: 12)
                 if let timeline {

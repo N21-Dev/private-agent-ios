@@ -2,12 +2,11 @@ import SwiftUI
 import UIKit
 
 enum Page: String, CaseIterable {
-    case chat, agents, connection, models, alerts, haptics
+    case chat, connection, models, alerts, haptics
 
     var title: String {
         switch self {
         case .chat: return "聊天"
-        case .agents: return "子助手"
         case .connection: return "连接设置"
         case .models: return "模型管理"
         case .alerts: return "消息通知"
@@ -56,6 +55,7 @@ struct RootView: View {
                     let width = drawerWidth(available: usableWidth)
                     if drawerOpen || drawerDrag > 0 {
                         HistoryView(vm: vm, onSelect: { id in
+                            closeDrawer()
                             select(id)
                         }, go: { target in
                             closeDrawer()
@@ -193,7 +193,6 @@ struct RootView: View {
                 }
                 AnimatedPageHost(page: page, leaving: leaving, leavingDir: leavingDir, vm: vm,
                                  typingOnly: typingOnly,
-                                 onAgents: { navigate(.agents) },
                                  onModels: { navigate(.models) },
                                  onSettings: { navigate(.connection) })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -227,7 +226,6 @@ struct AnimatedPageHost: View {
     let leavingDir: CGFloat
     @ObservedObject var vm: AgentStore
     let typingOnly: Bool
-    let onAgents: () -> Void
     let onModels: () -> Void
     let onSettings: () -> Void
 
@@ -259,9 +257,7 @@ struct AnimatedPageHost: View {
     private func pageView(_ p: Page) -> some View {
         switch p {
         case .chat:
-            ChatPage(vm: vm, typingOnly: typingOnly, onAgents: onAgents, onModels: onModels, onSettings: onSettings)
-        case .agents:
-            WorkPage(vm: vm, onSettings: onSettings)
+            ChatPage(vm: vm, typingOnly: typingOnly, onModels: onModels, onSettings: onSettings)
         case .connection:
             ConnectionPage(vm: vm)
         case .haptics:
@@ -288,8 +284,6 @@ struct HeaderView: View {
     let rename: () -> Void
     let go: (Page) -> Void
 
-    @State private var expanded = false
-
     private var chat: Bool { page == .chat }
     private var compact: Bool { typeSize > .xxxLarge }
 
@@ -304,75 +298,44 @@ struct HeaderView: View {
                 }
             }
             if chat {
-                ZStack(alignment: .topLeading) {
-                    Button {
-                        expanded = true
-                    } label: {
-                        VStack(alignment: .leading, spacing: 0) {
-                            HStack(spacing: 4) {
-                                Text(titleText)
-                                    .font(AppType.titleMedium)
-                                    .foregroundStyle(c.onSurface)
-                                    .lineLimit(1)
-                                    .truncationMode(.tail)
-                                Image(systemName: AppIcon.expandMore)
-                                    .font(.system(size: 13, weight: .medium))
-                                    .foregroundStyle(c.onSurfaceVariant)
-                                    .frame(width: 18, height: 18)
-                            }
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(vm.connected ? c.secondary : (vm.isPreview ? c.primary : c.error))
-                                    .frame(width: 6, height: 6)
-                                Text(vm.connectionLabel)
-                                    .font(AppType.labelSmall)
-                                    .foregroundStyle(c.onSurfaceVariant)
-                            }
-                        }
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 48, alignment: .leading)
-                        .contentShape(Rectangle())
+                Menu {
+                    Button("重命名", systemImage: AppIcon.edit, action: rename)
+                        .disabled(!vm.canEdit || vm.selectedSession == nil)
+                    Button("创建分支", systemImage: AppIcon.callSplit) { vm.forkSession() }
+                        .disabled(!vm.canEdit || vm.selectedSession == nil)
+                    if compact {
+                        Button("新建会话", systemImage: AppIcon.add, action: newChat)
+                            .disabled(!vm.canEdit)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("会话操作")
-
-                    if expanded {
-                        ZStack(alignment: .topLeading) {
-                            Color.black.opacity(0.001)
-                                .frame(width: 2000, height: 2000)
-                                .offset(x: -100, y: -100)
-                                .contentShape(Rectangle())
-                                .onTapGesture { expanded = false }
-                            VStack(alignment: .leading, spacing: 0) {
-                                DropdownItem(text: "重命名", leading: AppIcon.edit, enabled: vm.canEdit && vm.selectedSession != nil) {
-                                    expanded = false
-                                    rename()
-                                }
-                                DropdownItem(text: "创建分支", leading: AppIcon.callSplit, enabled: vm.canEdit && vm.selectedSession != nil) {
-                                    expanded = false
-                                    vm.forkSession()
-                                }
-                                if compact {
-                                    DropdownItem(text: "新建会话", leading: AppIcon.add, enabled: vm.canEdit) {
-                                        expanded = false
-                                        newChat()
-                                    }
-                                }
-                                Rectangle().fill(c.outlineVariant).frame(height: 1).padding(.vertical, 4)
-                                DropdownItem(text: "连接设置", leading: AppIcon.settings) {
-                                    expanded = false
-                                    go(.connection)
-                                }
-                            }
-                            .frame(width: 200)
-                            .background(c.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(c.outlineVariant.opacity(0.6), lineWidth: 0.5))
-                            .shadow(color: .black.opacity(0.18), radius: 16, y: 6)
-                            .offset(y: 52)
+                    Divider()
+                    Button("连接设置", systemImage: AppIcon.settings) { go(.connection) }
+                } label: {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 4) {
+                            Text(titleText)
+                                .font(AppType.titleMedium)
+                                .foregroundStyle(c.onSurface)
+                                .lineLimit(1)
+                            Image(systemName: AppIcon.expandMore)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(c.onSurfaceVariant)
+                                .frame(width: 18, height: 18)
                         }
-                        .zIndex(10)
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(vm.connected ? c.secondary : (vm.isPreview ? c.primary : c.error))
+                                .frame(width: 6, height: 6)
+                            Text(vm.connectionLabel)
+                                .font(AppType.labelSmall)
+                                .foregroundStyle(c.onSurfaceVariant)
+                        }
                     }
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 48, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
+                .accessibilityLabel("会话操作")
+                .accessibilityValue("\(titleText)，\(vm.connectionLabel)")
                 .frame(maxWidth: .infinity, alignment: .leading)
                 if !compact {
                     ToolButton(icon: AppIcon.editNote, label: "新建会话", enabled: vm.canEdit, size: 24, filled: true, onClick: newChat)
@@ -383,9 +346,6 @@ struct HeaderView: View {
                     .foregroundStyle(c.onSurface)
                     .padding(.leading, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                if page == .agents && vm.connected {
-                    ToolButton(icon: AppIcon.refresh, label: "刷新", enabled: !vm.working) { vm.refresh() }
-                }
             }
         }
         .padding(.horizontal, 13)
@@ -465,7 +425,6 @@ struct HistoryView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if search.isEmpty {
-                        MenuRowView(icon: AppIcon.hub, text: "子助手") { go(.agents) }
                         MenuRowView(icon: AppIcon.language, text: "浏览器") { router.openBrowser() }
                         MenuRowView(icon: AppIcon.folderOpen, text: "文件查看器") { picker.pick() }
                         MenuRowView(icon: AppIcon.layers, text: "模型管理") { go(.models) }

@@ -6,7 +6,7 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "0.4.1"
+    MARKETING_VERSION: "0.4.3"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
 targets:
@@ -32,6 +32,7 @@ targets:
         NSMicrophoneUsageDescription: 用于语音输入，将说的话转成文字填入输入框。
         NSSpeechRecognitionUsageDescription: 用于把语音识别为文字填入输入框。
         NSLocationWhenInUseUsageDescription: 用于获取一次大致位置，随消息一起发送。
+        NSLocalNetworkUsageDescription: 用于连接你设置的局域网 NAS，收发主助理消息和同步会话。
         UIBackgroundModes:
           - fetch
         BGTaskSchedulerPermittedIdentifiers:

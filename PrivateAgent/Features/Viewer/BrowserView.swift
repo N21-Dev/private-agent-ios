@@ -8,7 +8,7 @@ enum WebAddress {
 }
 
 @MainActor
-final class BrowserPresenter {
+final class BrowserPresenter: ObservableObject {
     static let shared = BrowserPresenter()
     @Published private(set) var route: BrowserOpen?
 
@@ -85,7 +85,7 @@ struct BrowserScreen: View {
                 Text(error).font(AppType.bodyMedium).foregroundStyle(c.error).padding(12)
             }
             ZStack {
-                WebViewRepresentable(initial: current, box: webBox,
+                WebViewRepresentable(initial: initial, box: webBox,
                                      onNavigate: { url in
                                          current = url
                                          address = url
@@ -97,7 +97,10 @@ struct BrowserScreen: View {
                                          canForward = forward
                                          loading = false
                                      },
-                                     onFail: { error = "网页无法打开，请检查地址或网络。" },
+                                     onFail: {
+                                         loading = false
+                                         error = "网页无法打开，请检查地址或网络。"
+                                     },
                                      onDownload: { url in openDownload(url) })
                 if current.isBlank {
                     VStack(spacing: 0) {
@@ -141,6 +144,7 @@ struct BrowserScreen: View {
     }
 }
 
+@MainActor
 final class WebBox {
     weak var webView: WKWebView?
     func goBack() { webView?.goBack() }
@@ -247,6 +251,7 @@ private struct WebViewRepresentable: UIViewRepresentable {
     }
 }
 
+@MainActor
 func openDownload(_ url: String) {
     guard let parsed = URL(string: url) else { return }
     UIApplication.shared.open(parsed) { ok in

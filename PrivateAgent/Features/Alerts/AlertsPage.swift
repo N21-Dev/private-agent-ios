@@ -30,18 +30,21 @@ struct AlertsPage: View {
             }
             .padding(20)
         }
-        .onAppear {
-            Task { checked = await vm.alerts.enabled && vm.alerts.allowed() }
-        }
+        .task { await refreshPermission() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            Task { checked = await vm.alerts.enabled && vm.alerts.allowed() }
+            Task { await refreshPermission() }
         }
+    }
+
+    private func refreshPermission() async {
+        let allowed = await vm.alerts.allowed()
+        checked = vm.alerts.enabled && allowed
     }
 
     @MainActor
     private func update(_ value: Bool) async {
         var next = value
-        if value && !(await vm.alerts.allowed()) {
+        if value, !(await vm.alerts.allowed()) {
             next = await vm.alerts.requestPermission()
         }
         checked = next

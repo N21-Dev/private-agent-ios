@@ -29,25 +29,19 @@ func sampleConversations() -> [String: AgentSnapshot] {
                     RunStep(tool: nil, seconds: 7, summary: "按日落时间安排停留顺序，给过桥和沿江散步留出余量。"),
                     RunStep(tool: "公交查询", seconds: 2, summary: "核对终点附近的地铁站和返程线路。"),
                 ]),
-            ],
-            subagents: [
-                Subagent(id: "g13.1", groupId: "g13", title: "筛选室内场馆", status: "running", elapsedSeconds: 18),
-                Subagent(id: "g13.2", groupId: "g13", title: "查找返程地铁站", status: "completed", elapsedSeconds: 12, report: "可以从广州塔站乘坐地铁 3 号线返程。"),
             ]
         ),
         "preview-2": AgentSnapshot(
             messages: [
                 AgentMessage(id: "backup-q", role: "user", content: "整理相册之前要做哪些准备？"),
                 AgentMessage(id: "backup-a", role: "assistant", content: backup),
-            ],
-            subagents: []
+            ]
         ),
         "preview-3": AgentSnapshot(
             messages: [
                 AgentMessage(id: "note-q", role: "user", content: "今天读书时想试一种新的笔记方法。"),
                 AgentMessage(id: "note-a", role: "assistant", content: notes),
-            ],
-            subagents: []
+            ]
         ),
     ]
 }

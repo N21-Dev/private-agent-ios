@@ -1,22 +1,36 @@
+import CryptoKit
 import Foundation
+import Security
 
-// 对照 Android AgentApi.kt：URLSession、禁止重定向、10s 连接 / 20s 读取超时、Bearer 头
-final class AgentApi: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    private let baseUrl: String
-    private let token: String
-    private lazy var session: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 20
-        config.urlCache = nil
-        config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        config.httpShouldSetCookies = false
-        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
-    }()
+private final class AgentConnectionDelegate: NSObject, URLSessionTaskDelegate {
+    private let endpoint: URL?
+    // SHA-256 of the DER leaf in Android's nas_lan.crt. Rotate with the NAS certificate.
+    private static let nasFingerprint = "51S3PYcSYnlqKvLtA3ffXP6MgNqsX4VYocgMFqNnT7w="
 
-    init(baseUrl: String, token: String) {
-        self.baseUrl = baseUrl
-        self.token = token
+    init(endpoint: String) {
+        self.endpoint = URL(string: endpoint)
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust,
+              let endpoint, endpoint.scheme?.lowercased() == "https",
+              endpoint.host?.lowercased() == space.host.lowercased(), (endpoint.port ?? 443) == space.port,
+              let trust = space.serverTrust,
+              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let leaf = chain.first,
+              Data(SHA256.hash(data: SecCertificateCopyData(leaf) as Data)).base64EncodedString() == Self.nasFingerprint else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        // Keep URLSession's SSL policy, including the hostname check, for this connection only.
+        guard SecTrustSetAnchorCertificates(trust, [leaf] as CFArray) == errSecSuccess,
+              SecTrustEvaluateWithError(trust, nil) else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
     }
 
     // URLSessionDelegate：禁止跟随重定向（对照 instanceFollowRedirects = false）
@@ -26,6 +40,26 @@ final class AgentApi: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
                     completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
     }
+}
+
+final class AgentApi: Sendable {
+    private let baseUrl: String
+    private let token: String
+    private let session: URLSession
+
+    init(baseUrl: String, token: String) {
+        self.baseUrl = baseUrl
+        self.token = token
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 20
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.httpShouldSetCookies = false
+        session = URLSession(configuration: config, delegate: AgentConnectionDelegate(endpoint: baseUrl), delegateQueue: nil)
+    }
+
+    deinit { session.invalidateAndCancel() }
 
     private func segment(_ value: String) -> String {
         value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value
@@ -98,22 +132,7 @@ final class AgentApi: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         let result = try await request("GET", "/v1/sessions/\(segment(sessionId))/snapshot")
         guard let rawMessages = result["messages"] as? [[String: Any]] else { throw ApiError("响应缺少 messages") }
         let messages = try rawMessages.map { try AgentMessage.parse($0) }
-        var subagents: [Subagent] = []
-        if let raw = result["subagents"] as? [[String: Any]] {
-            for item in raw {
-                guard let id = item["id"] as? String, let groupId = item["group_id"] as? String else { continue }
-                let title = item["title"] as? String ?? ""
-                subagents.append(Subagent(
-                    id: id,
-                    groupId: groupId,
-                    title: title.isBlank ? "子助手" : title,
-                    status: item["status"] as? String ?? "",
-                    elapsedSeconds: (item["elapsed_seconds"] as? NSNumber)?.intValue ?? 0,
-                    report: item["report"] as? String ?? ""
-                ))
-            }
-        }
-        return AgentSnapshot(messages: messages, subagents: subagents)
+        return AgentSnapshot(messages: messages)
     }
 
     func createSession(model: String) async throws -> String {
@@ -144,17 +163,5 @@ final class AgentApi: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             body["model_options"] = options
         }
         _ = try await request("POST", "/v1/sessions/\(segment(sessionId))/messages", body: body)
-    }
-
-    func spawn(sessionId: String, prompt: String) async throws {
-        _ = try await request("POST", "/v1/sessions/\(segment(sessionId))/subagents", body: ["prompt": prompt])
-    }
-
-    func steer(id: String, text: String) async throws {
-        _ = try await request("POST", "/v1/subagents/\(segment(id))/steer", body: ["text": text])
-    }
-
-    func stopSubagent(id: String) async throws {
-        _ = try await request("POST", "/v1/subagents/\(segment(id))/cancel", body: [:])
     }
 }

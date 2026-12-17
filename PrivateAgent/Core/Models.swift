@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 // MARK: - 数据模型（对照 Android Models.kt / AgentApi.kt / MessageLocation.kt / ConnectionStore.kt / ViewerActivity.kt）
@@ -26,18 +27,8 @@ struct AgentMessage: Identifiable, Equatable, Sendable {
     var name: String = "私人助手"
 }
 
-struct Subagent: Identifiable, Equatable, Sendable {
-    let id: String
-    let groupId: String
-    var title: String
-    var status: String
-    var elapsedSeconds: Int = 0
-    var report: String = ""
-}
-
 struct AgentSnapshot: Equatable, Sendable {
     var messages: [AgentMessage]
-    var subagents: [Subagent]
 }
 
 struct ModelPreset: Equatable, Sendable {
@@ -81,6 +72,11 @@ func validModel(_ id: String, temperature: String, tokens: String) -> Bool {
 extension Array where Element == AgentMessage {
     func latestReply() -> String {
         last { $0.role == "assistant" && $0.status == "completed" && !$0.content.isBlank }?.id ?? ""
+    }
+
+    func hasNewReply(before: String, latest: String? = nil) -> Bool {
+        let reply = latest ?? latestReply()
+        return !reply.isEmpty && reply != before && (before.isEmpty || contains { $0.id == before })
     }
 }
 

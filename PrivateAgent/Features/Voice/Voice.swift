@@ -4,20 +4,17 @@ import SwiftUI
 
 // 对照 Android Voice.kt：系统语音识别，60 秒自动结束，5 秒后取消，失败震动提示
 
-enum SpeechPermission {
-    case authorized, denied, undetermined
-}
-
 @MainActor
 final class VoiceController: NSObject, ObservableObject, SFSpeechRecognizerDelegate {
-    @Published var active = false
-    @Published var started: Double = 0
+    @Published private(set) var active = false
+    @Published private(set) var finishing = false
+    @Published private(set) var started: Double = 0
     @Published var needsPermission = false
 
-    private var eventSink: ((String) -> Void)?
-    private var failSink: (() -> Void)?
-    private var expandSink: ((Bool) -> Void)?
-    private var currentSession: () -> String = { "" }
+    private weak var store: AgentStore?
+    private var permissionTask: Task<Void, Never>?
+    private var hasInputTap = false
+    private var sessionActive = false
 
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
@@ -26,36 +23,59 @@ final class VoiceController: NSObject, ObservableObject, SFSpeechRecognizerDeleg
     private var autoTimer: Task<Void, Never>?
 
     func bind(vm: AgentStore) {
-        eventSink = { [weak vm] phrase in vm?.draft += phrase }
-        failSink = { [weak vm] in vm?.feedback.reject() }
-        expandSink = { [weak vm] open in vm?.feedback.expand(open) }
-        currentSession = { [weak vm] in vm?.selectedId ?? "" }
+        store = vm
+    }
+
+    private func stopCapture() {
+        if let engine = audioEngine {
+            engine.stop()
+            if hasInputTap { engine.inputNode.removeTap(onBus: 0) }
+            hasInputTap = false
+        }
+        audioEngine = nil
+        if sessionActive {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            sessionActive = false
+        }
     }
 
     func cancel() {
+        permissionTask?.cancel()
+        permissionTask = nil
+        needsPermission = false
         autoTimer?.cancel()
+        autoTimer = nil
+        stopCapture()
+        if !finishing { request?.endAudio() }
+        request = nil
         task?.cancel()
         task = nil
-        request?.endAudio()
-        request = nil
-        if let engine = audioEngine {
-            engine.stop()
-            engine.inputNode.removeTap(onBus: 0)
-        }
-        audioEngine = nil
+        recognizer = nil
         active = false
+        finishing = false
         started = 0
     }
 
     func finish() {
+        guard active, !finishing else { return }
+        finishing = true
+        autoTimer?.cancel()
+        stopCapture()
         request?.endAudio()
+        autoTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            if !Task.isCancelled { self?.fail("语音识别超时，请重试") }
+        }
     }
 
     func start() {
-        if active { return }
+        guard !active, permissionTask == nil else { return }
         switch SFSpeechRecognizer.authorizationStatus() {
         case .authorized:
             break
+        case .denied, .restricted:
+            ViewerRouter.shared.showToast("请在系统设置中允许语音识别")
+            return
         default:
             needsPermission = true
             return
@@ -72,17 +92,27 @@ final class VoiceController: NSObject, ObservableObject, SFSpeechRecognizerDeleg
         }
     }
 
-    func requestPermissionsAndStart() async {
+    func requestPermissionsAndStart() {
+        guard permissionTask == nil else { return }
+        needsPermission = false
+        permissionTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if !Task.isCancelled { self.permissionTask = nil } }
+            await self.authorize()
+        }
+    }
+
+    private func authorize() async {
         let speech = await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { status in continuation.resume(returning: status) }
         }
+        guard !Task.isCancelled else { return }
         guard speech == .authorized else {
-            needsPermission = false
             ViewerRouter.shared.showToast("未授权语音识别")
             return
         }
         let mic = await AVAudioApplication.requestRecordPermission()
-        needsPermission = false
+        guard !Task.isCancelled else { return }
         guard mic else {
             ViewerRouter.shared.showToast("未授权麦克风")
             return
@@ -92,12 +122,12 @@ final class VoiceController: NSObject, ObservableObject, SFSpeechRecognizerDeleg
 
     private func fail(_ message: String) {
         cancel()
-        failSink?()
+        store?.feedback.reject()
         ViewerRouter.shared.showToast(message)
     }
 
     private func startRecording() {
-        let session = currentSession()
+        guard let session = store?.selectedId, !session.isEmpty else { return }
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "zh-CN")), recognizer.isAvailable else {
             fail("系统语音识别不可用")
             return
@@ -111,13 +141,19 @@ final class VoiceController: NSObject, ObservableObject, SFSpeechRecognizerDeleg
         audioEngine = engine
         do {
             let audioSession = AVAudioSession.sharedInstance()
-            try audioSession.setCategory(.record, mode: .measurement, options: [.duckOthers])
-            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+            try audioSession.setCategory(.record, mode: .measurement)
+            try audioSession.setActive(true)
+            sessionActive = true
             let node = engine.inputNode
             let format = node.outputFormat(forBus: 0)
-            node.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-                self?.request?.append(buffer)
+            guard format.sampleRate > 0, format.channelCount > 0 else {
+                fail("麦克风暂不可用")
+                return
             }
+            node.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak request] buffer, _ in
+                request?.append(buffer)
+            }
+            hasInputTap = true
             engine.prepare()
             try engine.start()
         } catch {
@@ -126,37 +162,29 @@ final class VoiceController: NSObject, ObservableObject, SFSpeechRecognizerDeleg
         }
         started = ProcessInfo.processInfo.systemUptime
         active = true
-        expandSink?(true)
-        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+        store?.feedback.expand(true)
+        task = recognizer.recognitionTask(with: request) { [weak self, weak request] result, error in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, let request, self.request === request else { return }
                 if error != nil {
                     if self.active { self.fail("语音识别未完成，请重试") }
                     return
                 }
                 if let result, result.isFinal {
                     let phrase = result.bestTranscription.formattedString
-                    let wasActive = self.active
                     self.cancel()
-                    if wasActive, !phrase.isBlank, self.currentSession() == session {
-                        self.eventSink?(phrase)
-                        // 成功完成反馈（对应 feedback.confirm）
-                        NotificationCenter.default.post(name: .voiceFinished, object: nil)
+                    if let vm = self.store, !phrase.isBlank, vm.selectedId == session {
+                        vm.draft += phrase
+                        vm.feedback.confirm()
                     }
                 }
             }
         }
-        autoTimer = Task {
-            try? await Task.sleep(nanoseconds: 60_000_000_000)
-            if !Task.isCancelled { self.finish() }
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
-            if !Task.isCancelled { self.cancel() }
+        autoTimer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            if !Task.isCancelled { self?.finish() }
         }
     }
-}
-
-extension Notification.Name {
-    static let voiceFinished = Notification.Name("voiceFinished")
 }
 
 struct VoiceButton: View {
@@ -164,7 +192,9 @@ struct VoiceButton: View {
     @ObservedObject var voice: VoiceController
 
     var body: some View {
-        if voice.active {
+        if voice.finishing {
+            ProgressView().frame(width: 48, height: 48).accessibilityLabel("正在转写")
+        } else if voice.active {
             ToolButton(icon: AppIcon.stopCircle, label: "结束语音", tint: c.primary, onClick: voice.finish)
         } else {
             ToolButton(icon: AppIcon.micNone, label: "系统语音输入", onClick: voice.start)
@@ -180,7 +210,7 @@ struct VoicePermissionPrompt: View {
             Text("需要麦克风与语音识别权限")
                 .font(AppType.titleMedium)
             Button("继续") {
-                Task { await voice.requestPermissionsAndStart() }
+                voice.requestPermissionsAndStart()
             }
             .buttonStyle(.borderedProminent)
             Button("取消") { voice.needsPermission = false }

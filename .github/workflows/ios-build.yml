@@ -4,10 +4,19 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner
+        type: choice
+        options: [macos-15-intel, macos-latest]
+        default: macos-15-intel
+
+permissions:
+  contents: read
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -48,7 +57,6 @@ jobs:
             -configuration Release \
             -destination 'generic/platform=iOS' \
             -archivePath build/PrivateAgent.xcarchive \
-            MARKETING_VERSION=0.4.1 \
             CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
@@ -63,10 +71,28 @@ jobs:
           cp -R build/PrivateAgent.xcarchive/Products/Applications/PrivateAgent.app build/Payload/
           cd build
           zip -r PrivateAgent-unsigned.ipa Payload
-          file Payload/PrivateAgent.app/PrivateAgent
-          file Payload/PrivateAgent.app/PrivateAgent | grep -q arm64
+          unzip -tq PrivateAgent-unsigned.ipa
+          app=Payload/PrivateAgent.app
+          xcrun lipo -verify_arch arm64 "$app/PrivateAgent"
+          plist="$app/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = dev.xiaoyn.privateagent
+          test "$(plutil -extract MinimumOSVersion raw "$plist")" = 17.0
+          test "$(plutil -extract BGTaskSchedulerPermittedIdentifiers.0 raw "$plist")" = dev.xiaoyn.privateagent.refresh
+          test "$(plutil -extract CFBundleVersion raw "$plist")" = "${{ github.run_number }}"
+          echo "App version $(plutil -extract CFBundleShortVersionString raw "$plist")"
 
       - name: Upload logs on failure
+        if: failure()
+        run: |
+          for log in test.log build.log; do
+            if test -f "$log"; then
+              grep 'error:' "$log" | sort -u | head -30 | while IFS= read -r line; do
+                printf '::error::%s\n' "$line"
+              done
+            fi
+          done
+
+      - name: Upload build diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:

@@ -9,7 +9,7 @@ private enum LocateStep: Equatable {
 }
 
 @MainActor
-final class LocationFixer: NSObject, ObservableObject, CLLocationManagerDelegate {
+private final class LocationFixer: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published var step: LocateStep = .permission
     @Published var result: MessageLocation?
     @Published var authorization: CLAuthorizationStatus

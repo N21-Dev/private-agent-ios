@@ -3,3 +3,7 @@ build/
 xcuserdata/
 .DS_Store
 PrivateAgent/Info.plist
+/HANDOFF.md
+*.ipa
+*.mobileprovision
+*.p12

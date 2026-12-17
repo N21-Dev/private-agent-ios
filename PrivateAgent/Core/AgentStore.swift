@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import UIKit
 
@@ -26,7 +27,6 @@ final class AgentStore: ObservableObject {
 
     @Published var sessions: [AgentSession] = []
     @Published var messages: [AgentMessage] = []
-    @Published var subagents: [Subagent] = []
     @Published var models: [String] = []
     @Published var presets: PresetsStore
 
@@ -72,7 +72,7 @@ final class AgentStore: ObservableObject {
     init() {
         let initial = store.load()
         config = initial
-        alerts = ReplyAlerts()
+        alerts = .shared
         presets = PresetsStore(endpoint: initial.url)
         if isPreview {
             showSamples()
@@ -97,15 +97,12 @@ final class AgentStore: ObservableObject {
         selectedId = ""
         sessions = []
         models = []
-        display(AgentSnapshot(messages: [], subagents: []))
+        display(AgentSnapshot(messages: []))
     }
 
     private func display(_ snapshot: AgentSnapshot) {
         if messages != snapshot.messages {
             messages = snapshot.messages
-        }
-        if subagents != snapshot.subagents {
-            subagents = snapshot.subagents
         }
     }
 
@@ -164,7 +161,7 @@ final class AgentStore: ObservableObject {
 
     func disconnect() {
         if working { return }
-        syncTask?.cancel()
+        cancelRefresh()
         store.clear()
         config = ConnectionConfig(url: "", token: "")
         presets.load("")
@@ -179,7 +176,7 @@ final class AgentStore: ObservableObject {
 
     private func savePreview() {
         if !selectedId.isBlank {
-            previewHistory[selectedId] = AgentSnapshot(messages: messages, subagents: subagents)
+            previewHistory[selectedId] = AgentSnapshot(messages: messages)
         }
     }
 
@@ -187,29 +184,27 @@ final class AgentStore: ObservableObject {
         if !canEdit || selectedId == id { return }
         if isPreview { savePreview() }
         setSelected(id)
-        display(previewHistory[id] ?? AgentSnapshot(messages: [], subagents: []))
+        display(previewHistory[id] ?? AgentSnapshot(messages: []))
         if connected { refresh() }
     }
 
     func refresh(quiet: Bool = false) {
         if !connected || working { return }
         if quiet {
-            if let task = syncTask, !task.isCancelled { return }
+            guard syncTask == nil else { return }
             syncTask = Task { [weak self] in
-                guard let self else { return }
+                guard let self, !Task.isCancelled else { return }
+                // A cancelled request may finish after another refresh has started.
+                defer { if !Task.isCancelled { self.syncTask = nil } }
+                let before = self.messages.latestReply()
+                let id = self.selectedId
                 do {
-                    let before = await self.messages.last
-                    let id = await self.selectedId
                     try await self.loadRemote()
-                    let latest = await self.messages.last
-                    if !Task.isCancelled, id == await self.selectedId, let before,
-                       latest?.role == "assistant", latest?.id != before.id,
-                       await self.messages.contains(where: { $0.id == before.id }) {
+                    if !Task.isCancelled, id == self.selectedId, self.messages.hasNewReply(before: before) {
                         self.feedback.select()
                     }
-                } catch is CancellationError {
-                    // 取消不处理
                 } catch {
+                    guard !Task.isCancelled, !(error is CancellationError) else { return }
                     self.connected = false
                     self.notice = "同步中断，请重新连接"
                 }
@@ -219,19 +214,28 @@ final class AgentStore: ObservableObject {
         runAction(onError: { self.connected = false }) { try await self.loadRemote() }
     }
 
+    private func cancelRefresh() {
+        syncTask?.cancel()
+        syncTask = nil
+    }
+
     private func loadRemote() async throws {
         guard let client = api else { return }
         let remoteSessions = try await client.sessions()
         let remoteModels = try await client.models()
         let next = remoteSessions.first { $0.id == selectedId } ?? remoteSessions.first
-        let snapshot = try await next.map { try await client.snapshot(sessionId: $0.id) }
+        let snapshot: AgentSnapshot
+        if let next {
+            snapshot = try await client.snapshot(sessionId: next.id)
+        } else {
+            snapshot = AgentSnapshot(messages: [])
+        }
+        try Task.checkCancellation()
         if sessions != remoteSessions { sessions = remoteSessions }
         if models != remoteModels { models = remoteModels }
         setSelected(next?.id ?? "")
-        display(snapshot ?? AgentSnapshot(messages: [], subagents: []))
-        if let snapshot, !selectedId.isBlank {
-            alerts.observe(id: selectedId, messages: snapshot.messages)
-        }
+        display(snapshot)
+        alerts.observe(id: selectedId, messages: snapshot.messages)
     }
 
     func newSession() {
@@ -243,7 +247,6 @@ final class AgentStore: ObservableObject {
             sessions.insert(AgentSession(id: id, title: "新会话", model: model, updatedAt: "刚刚"), at: 0)
             setSelected(id)
             messages = []
-            subagents = []
             return
         }
         runAction {
@@ -262,7 +265,6 @@ final class AgentStore: ObservableObject {
             sessions.insert(AgentSession(id: id, title: "\(current.title) · 分支", model: current.model, updatedAt: "刚刚"), at: 0)
             setSelected(id)
             messages = copy
-            subagents = []
             return
         }
         runAction {
@@ -306,7 +308,7 @@ final class AgentStore: ObservableObject {
         }
     }
 
-    // MARK: - 发送 / 子助手
+    // MARK: - 发送
 
     func send() {
         guard let session = selectedSession else { return }
@@ -361,46 +363,6 @@ final class AgentStore: ObservableObject {
         }
     }
 
-    func spawn(_ prompt: String) {
-        let clean = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        if clean.isEmpty { return }
-        if !connected {
-            notice = isPreview ? "连接 Agent 后才能派出子助手" : "请先重新连接"
-            return
-        }
-        runAction {
-            try await self.api!.spawn(sessionId: self.selectedId, prompt: clean)
-            try await self.loadRemote()
-        }
-    }
-
-    func steer(_ id: String, text: String) {
-        if !connected {
-            notice = "连接 Agent 后才能追加要求"
-            return
-        }
-        runAction {
-            try await self.api!.steer(id: id, text: text.trimmingCharacters(in: .whitespacesAndNewlines))
-            try await self.loadRemote()
-        }
-    }
-
-    func stopSubagent(_ id: String) {
-        if !connected {
-            if !isPreview { notice = "请先重新连接"; return }
-            if let index = subagents.firstIndex(where: { $0.id == id }) {
-                subagents[index].status = "cancelled"
-                feedback.confirm()
-            }
-            return
-        }
-        runAction {
-            try await self.api!.stopSubagent(id: id)
-            self.feedback.confirm()
-            try await self.loadRemote()
-        }
-    }
-
     // MARK: - 轮询（对应 Android 3 秒前台轮询）
 
     func startPolling() {
@@ -409,9 +371,7 @@ final class AgentStore: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 if Task.isCancelled { break }
-                if let self, await self.connected, await !self.working {
-                    await self.refresh(quiet: true)
-                }
+                self?.refresh(quiet: true)
             }
         }
     }
@@ -419,6 +379,7 @@ final class AgentStore: ObservableObject {
     func stopPolling() {
         pollTask?.cancel()
         pollTask = nil
+        cancelRefresh()
     }
 
     // MARK: - 动作包装
@@ -426,10 +387,11 @@ final class AgentStore: ObservableObject {
     private func runAction(onError: (() -> Void)? = nil, silent: Bool = false,
                            block: @escaping () async throws -> Void) {
         if working { return }
-        syncTask?.cancel()
+        cancelRefresh()
+        working = true
         Task { [weak self] in
             guard let self else { return }
-            self.working = true
+            defer { self.working = false }
             do {
                 try await block()
             } catch is CancellationError {
@@ -439,7 +401,6 @@ final class AgentStore: ObservableObject {
                 self.notice = (error as? ApiError)?.message ?? error.localizedDescription
                 onError?()
             }
-            self.working = false
         }
     }
 }

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import BackgroundTasks
 import UIKit
@@ -7,10 +8,11 @@ import UserNotifications
 // 后台任务标识，需与 Info.plist 的 BGTaskSchedulerPermittedIdentifiers 一致
 let refreshTaskIdentifier = "dev.xiaoyn.privateagent.refresh"
 
+@MainActor
 final class ReplyAlerts: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
+    static let shared = ReplyAlerts()
     private let defaults = UserDefaults.standard
     private let center = UNUserNotificationCenter.current()
-    private var lastScheduledAt: Date?
 
     @Published private(set) var enabled: Bool
     @Published private(set) var session: String
@@ -20,7 +22,7 @@ final class ReplyAlerts: NSObject, ObservableObject, UNUserNotificationCenterDel
     private let sessionKey = "alerts.session"
     private let lastKey = "alerts.last"
 
-    override init() {
+    private override init() {
         enabled = defaults.bool(forKey: "alerts.enabled")
         session = defaults.string(forKey: "alerts.session") ?? ""
         lastId = defaults.string(forKey: "alerts.last") ?? ""
@@ -42,7 +44,6 @@ final class ReplyAlerts: NSObject, ObservableObject, UNUserNotificationCenterDel
         let request = BGAppRefreshTaskRequest(identifier: refreshTaskIdentifier)
         request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
         try? BGTaskScheduler.shared.submit(request)
-        lastScheduledAt = Date()
     }
 
     func reset() {
@@ -72,7 +73,7 @@ final class ReplyAlerts: NSObject, ObservableObject, UNUserNotificationCenterDel
         session = id
         lastId = latest
         schedule()
-        if same && !latest.isEmpty && (before.isEmpty || messages.contains { $0.id == before }) {
+        if same && messages.hasNewReply(before: before, latest: latest) {
             show()
         }
     }
@@ -83,38 +84,40 @@ final class ReplyAlerts: NSObject, ObservableObject, UNUserNotificationCenterDel
         request.title = "私人助手"
         request.body = test ? "测试通知已送达" : "收到一条新回复"
         request.sound = .default
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: test ? 0.1 : 0.1, repeats: false)
-        let notification = UNNotificationRequest(identifier: test ? "test" : "reply", content: request, trigger: trigger)
+        let notification = UNNotificationRequest(identifier: test ? "test" : "reply", content: request, trigger: nil)
         center.add(notification)
     }
 
     /// 前台也展示横幅（等效 Android 通知在应用内也可见）
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
-                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .sound])
     }
 
     /// 后台刷新回调
-    @MainActor
     static func performRefresh(_ task: BGAppRefreshTask) {
-        let alerts = ReplyAlerts()
+        let alerts = shared
+        guard alerts.enabled, !alerts.session.isBlank else {
+            task.setTaskCompleted(success: true)
+            return
+        }
         alerts.schedule()
         let session = alerts.session
         let before = alerts.lastId
         let work = Task {
-            defer { task.setTaskCompleted(success: true) }
-            guard alerts.enabled, !session.isBlank, await alerts.allowed() else { return }
+            var success = true
+            defer { task.setTaskCompleted(success: success && !Task.isCancelled) }
+            guard await alerts.allowed(), !Task.isCancelled else { return }
             let store = ConnectionStore()
             let config = store.load()
             if config.token.isBlank { return }
             do {
                 let snapshot = try await AgentApi(baseUrl: config.url, token: config.token).snapshot(sessionId: session)
-                let latest = ReplyAlerts()
-                if latest.session == session, latest.lastId == before {
-                    latest.observe(id: session, messages: snapshot.messages)
+                if !Task.isCancelled, alerts.session == session, alerts.lastId == before, store.load() == config {
+                    alerts.observe(id: session, messages: snapshot.messages)
                 }
             } catch {
-                // 后续调度重试；不记录凭据或消息
+                success = false
             }
         }
         task.expirationHandler = { work.cancel() }

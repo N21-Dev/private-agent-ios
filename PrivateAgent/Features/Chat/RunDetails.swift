@@ -2,10 +2,6 @@ import SwiftUI
 
 // MARK: - 运行过程（对照 RunDetails.kt）
 
-func elapsedSeconds(from start: Double) -> Int {
-    max(0, Int((ProcessInfo.processInfo.systemUptime - start)))
-}
-
 /// 每秒刷新一次经过秒数（对照 elapsedTime composable）
 struct ElapsedTicker<Content: View>: View {
     let start: Double
@@ -72,6 +68,7 @@ struct RunHeaderView: View {
     let message: AgentMessage
 
     @State private var open = false
+    @State private var sampledAt = ProcessInfo.processInfo.systemUptime
 
     private var running: Bool { message.status.inProgress }
 
@@ -88,11 +85,12 @@ struct RunHeaderView: View {
         let available = !message.steps.isEmpty
         VStack(spacing: 0) {
             Group {
-                if running, let elapsed = message.elapsedSeconds {
-                    // 实时刷新
-                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                if running {
+                    ElapsedTicker(start: sampledAt) { seconds in
+                        let elapsed = (message.elapsedSeconds ?? 0) + seconds
                         headerRow(available: available, status: statusName(message.status) + " · 已运行 \(elapsed) 秒")
                     }
+                    .onChange(of: message.elapsedSeconds) { _, _ in sampledAt = ProcessInfo.processInfo.systemUptime }
                 } else {
                     headerRow(available: available, status: displayStatus)
                 }
@@ -132,6 +130,7 @@ struct RunHeaderView: View {
                     HStack(spacing: 4) {
                         Text(status)
                             .font(AppType.bodySmall)
+                            .monospacedDigit()
                             .foregroundStyle(running ? c.primary : (message.status == "failed" ? c.error : c.onSurfaceVariant))
                         if available {
                             Spacer().frame(width: 4)
@@ -147,8 +146,8 @@ struct RunHeaderView: View {
         }
         .buttonStyle(.plain)
         .disabled(!available)
-        .accessibilityLabel("运行过程")
-        .accessibilityValue(open ? "已展开" : "已收起")
+        .accessibilityLabel("\(message.name)，\(status)")
+        .accessibilityValue(available ? (open ? "运行过程已展开" : "运行过程已收起") : "")
     }
 }
 
@@ -189,8 +188,8 @@ private struct StepRowView: View {
             }
             .buttonStyle(.plain)
             .disabled(!available)
-            .accessibilityLabel("详情")
-            .accessibilityValue(open ? "已展开" : "已收起")
+            .accessibilityLabel(label)
+            .accessibilityValue(available ? (open ? "详情已展开" : "详情已收起") : "")
 
             Reveal(open: open && available) {
                 Text(step.summary)
