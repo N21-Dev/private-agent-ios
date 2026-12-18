@@ -213,7 +213,9 @@ enum Endpoint {
               host.rangeOfCharacter(from: .whitespacesAndNewlines) == nil,
               host.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\?#@")) == nil,
               comps.url != nil else { return nil }
-        if comps.rangeOfPort != nil {
+        // Foundation reports no port range for "https://host:", even though the colon is present.
+        guard let parsed = comps.string, let hostRange = comps.rangeOfHost else { return nil }
+        if parsed[hostRange.upperBound...].hasPrefix(":") {
             guard let port = comps.port, (1...65535).contains(port) else { return nil }
         }
         return comps
@@ -238,9 +240,8 @@ enum Endpoint {
 
     static func webAddress(_ input: String) -> String? {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        let prefix = value.prefix { !"/?#".contains($0) }
-        let candidate = value.dropFirst(prefix.count).hasPrefix("//") && prefix.hasSuffix(":")
-            ? value : "https://\(value)"
+        let explicitScheme = value.prefix { !"/?#".contains($0) }.hasSuffix(":") && value.contains("://")
+        let candidate = explicitScheme ? value : "https://\(value)"
         guard let comps = httpsComponents(candidate),
               comps.user == nil, comps.password == nil else { return nil }
         return comps.string

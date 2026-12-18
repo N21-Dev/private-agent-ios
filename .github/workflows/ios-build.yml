@@ -51,6 +51,7 @@ jobs:
             -project PrivateAgent.xcodeproj \
             -scheme PrivateAgent \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath "$RUNNER_TEMP/PrivateAgentDerivedData" \
             -parallel-testing-enabled NO \
             -resultBundlePath TestResults.xcresult \
             CODE_SIGNING_ALLOWED=YES \
@@ -138,5 +139,29 @@ jobs:
         with:
           name: PrivateAgent-unsigned-ipa
           path: build/PrivateAgent-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Capture sample chat on the simulator
+        timeout-minutes: 3
+        env:
+          UDID: ${{ steps.sim.outputs.udid }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/previews
+          xcrun simctl install "$UDID" "$RUNNER_TEMP/PrivateAgentDerivedData/Build/Products/Debug-iphonesimulator/PrivateAgent.app"
+          xcrun simctl ui "$UDID" appearance light
+          xcrun simctl launch --terminate-running-process "$UDID" dev.xiaoyn.privateagent
+          sleep 6
+          xcrun simctl io "$UDID" screenshot build/previews/light.png
+          xcrun simctl ui "$UDID" appearance dark
+          sleep 3
+          xcrun simctl io "$UDID" screenshot build/previews/dark.png
+
+      - name: Upload sample chat previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: PrivateAgent-previews
+          path: build/previews/*.png
           if-no-files-found: error
           retention-days: 14

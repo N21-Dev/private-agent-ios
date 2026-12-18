@@ -34,6 +34,7 @@ final class ClientFeaturesTests: XCTestCase {
     func testRejectsInvalidHostsCredentialsAndPorts() {
         for input in ["", "https://", "http://example.org", "https://bad host", "https://user:pass@example.org",
                       "https://example.org:0", "https://example.org:65536", "https://example.org:",
+                      "https://example.org:/", "https://example.org:?q=1", "https://[::1]:/path",
                       "https://example.org:abc", "https://[::1]:70000"] {
             XCTAssertThrowsError(try Endpoint.normalize(input), input)
             XCTAssertNil(Endpoint.webAddress(input), input)
