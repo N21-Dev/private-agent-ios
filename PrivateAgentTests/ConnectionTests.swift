@@ -1,4 +1,5 @@
 import Combine
+import SwiftUI
 import XCTest
 @testable import PrivateAgent
 
@@ -49,6 +50,27 @@ private func fixtureClient(_ config: ConnectionConfig) -> AgentApi {
 }
 
 final class ConnectionTests: XCTestCase {
+    @MainActor
+    func testComposerFitsSmallPhoneLandscapeAndAccessibilityText() {
+        let vm = AgentStore(store: TestConnectionStore(), makeClient: fixtureClient)
+        for size in [CGSize(width: 375, height: 667), CGSize(width: 667, height: 375)] {
+            for type in [DynamicTypeSize.large, .accessibility5] {
+                let landscape = size.width > size.height
+                for draft in ["", "第一行\n第二行\n第三行\n第四行\n第五行"] {
+                    vm.draft = draft
+                    let view = Composer(vm: vm, focusToken: 0, models: {})
+                        .dynamicTypeSize(type)
+                        .environment(\.verticalSizeClass, landscape ? .compact : .regular)
+                    let host = UIHostingController(rootView: view)
+                    let fit = host.sizeThatFits(in: size)
+                    XCTAssertLessThanOrEqual(fit.width, size.width + 1)
+                    XCTAssertGreaterThanOrEqual(fit.height, 44)
+                    XCTAssertLessThan(fit.height, size.height)
+                }
+            }
+        }
+    }
+
     func testMessageIdentifiesIOSClient() async throws {
         let client = fixtureClient(ConnectionConfig(url: "https://nas.example", token: "fixture"))
         try await client.send(sessionId: "s1", text: "hello", clientMessageId: "c1", preset: nil)

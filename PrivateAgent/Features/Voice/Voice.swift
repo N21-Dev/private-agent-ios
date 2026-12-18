@@ -36,6 +36,7 @@ final class VoiceController: NSObject, ObservableObject, SFSpeechRecognizerDeleg
         if sessionActive {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             sessionActive = false
+            store?.feedback.recording = false
         }
     }
 
@@ -144,6 +145,8 @@ final class VoiceController: NSObject, ObservableObject, SFSpeechRecognizerDeleg
             try audioSession.setCategory(.record, mode: .measurement)
             try audioSession.setActive(true)
             sessionActive = true
+            store?.feedback.recording = true
+            store?.feedback.suspend()
             let node = engine.inputNode
             let format = node.outputFormat(forBus: 0)
             guard format.sampleRate > 0, format.channelCount > 0 else {
@@ -162,7 +165,6 @@ final class VoiceController: NSObject, ObservableObject, SFSpeechRecognizerDeleg
         }
         started = ProcessInfo.processInfo.systemUptime
         active = true
-        store?.feedback.expand(true)
         task = recognizer.recognitionTask(with: request) { [weak self, weak request] result, error in
             Task { @MainActor in
                 guard let self, let request, self.request === request else { return }

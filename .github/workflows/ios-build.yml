@@ -8,15 +8,15 @@ on:
       runner:
         description: macOS runner
         type: choice
-        options: [macos-15-intel, macos-latest]
-        default: macos-15-intel
+        options: [macos-26, macos-15-intel, macos-latest]
+        default: macos-26
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     strategy:
       fail-fast: false
       matrix:
@@ -35,14 +35,17 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
 
       - name: Generate Xcode project
-        run: xcodegen generate
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcodegen generate
 
       - name: Pick available iPhone simulator
         if: matrix.target == 'simulator'
         id: sim
         run: |
           set -euo pipefail
-          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; c=[(r,dev["name"],dev["udid"]) for r,devs in d.items() if "iOS" in r for dev in devs if dev.get("isAvailable") and "iPhone" in dev.get("name","")]; print(sorted(c)[0][2] if c else "")')
+          UDID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; c=[(r,dev["name"] in ("iPhone 17","iPhone 16"),dev["udid"]) for r,devs in d.items() if "iOS" in r for dev in devs if dev.get("isAvailable") and "iPhone" in dev.get("name","")]; print(max(c)[2] if c else "")')
           test -n "$UDID"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
           echo "Using simulator $UDID"

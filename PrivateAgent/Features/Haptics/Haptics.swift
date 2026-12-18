@@ -42,6 +42,7 @@ final class HapticsEngine: ObservableObject {
     private let defaults = UserDefaults.standard
     private var engine: CHHapticEngine?
     private var lastTick = 0.0
+    var recording = false
     let canShape = CHHapticEngine.capabilitiesForHardware().supportsHaptics
 
     @Published private(set) var enabled: Bool
@@ -67,7 +68,7 @@ final class HapticsEngine: ObservableObject {
     func toggle(_ value: Bool) {
         enabled = value
         defaults.set(value, forKey: "interaction.touch_feedback")
-        if value { select() } else { suspend() }
+        if !value { suspend() }
     }
 
     func tune(level: Float? = nil, millis: Float? = nil, sharp: Float? = nil) {
@@ -86,7 +87,7 @@ final class HapticsEngine: ObservableObject {
     func reject() { play(.error) }
 
     private func play(_ pulse: Pulse) {
-        guard enabled, UIApplication.shared.applicationState == .active else { return }
+        guard enabled, !recording, UIApplication.shared.applicationState == .active else { return }
         if pulse == .tick {
             let now = ProcessInfo.processInfo.systemUptime
             guard now - lastTick >= 0.08 else { return }
