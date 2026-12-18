@@ -25,9 +25,11 @@ func sampleConversations() -> [String: AgentSnapshot] {
             messages: [
                 AgentMessage(id: "question", role: "user", content: "周末想去江边看日落，有什么路线推荐？"),
                 AgentMessage(id: "river-walk", role: "assistant", content: walk, elapsedSeconds: 12, steps: [
-                    RunStep(tool: "地图检索", seconds: 3, summary: "查询二沙岛、海心桥和广州塔之间的步行路线。"),
-                    RunStep(tool: nil, seconds: 7, summary: "按日落时间安排停留顺序，给过桥和沿江散步留出余量。"),
-                    RunStep(tool: "公交查询", seconds: 2, summary: "核对终点附近的地铁站和返程线路。"),
+                    RunStep(tool: nil, seconds: 0, summary: "", kind: "model", milliseconds: 720),
+                    RunStep(tool: nil, seconds: nil, summary: "我先查一下沿江的步行路线和返程交通。", kind: "update"),
+                    RunStep(tool: "地图检索", seconds: 3, summary: "查询二沙岛、海心桥和广州塔之间的步行路线。", kind: "tool"),
+                    RunStep(tool: "公交查询", seconds: 2, summary: "核对终点附近的地铁站和返程线路。", kind: "tool"),
+                    RunStep(tool: nil, seconds: 6, summary: "", kind: "model", milliseconds: 6280),
                 ]),
             ]
         ),

@@ -47,6 +47,7 @@ struct RemoteWorkspace: Sendable {
     let models: [String]
     let selectedId: String
     let snapshot: AgentSnapshot
+    var revision: String? = nil
 }
 
 final class AgentApi: Sendable {
@@ -58,7 +59,7 @@ final class AgentApi: Sendable {
         self.baseUrl = baseUrl
         self.token = token
         config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 20
+        config.timeoutIntervalForResource = 30
         config.urlCache = nil
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.httpShouldSetCookies = false
@@ -71,9 +72,11 @@ final class AgentApi: Sendable {
         value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? value
     }
 
-    private func request(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> [String: Any] {
+    private func request(_ method: String, _ path: String, body: [String: Any]? = nil,
+                         waiting: Bool = false) async throws -> [String: Any] {
         guard let url = URL(string: "\(baseUrl)\(path)") else { throw ApiError("HTTP 400: 地址无效") }
         var req = URLRequest(url: url)
+        if waiting { req.timeoutInterval = 24 }
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("ios", forHTTPHeaderField: "X-Private-Agent-Platform")
@@ -100,7 +103,7 @@ final class AgentApi: Sendable {
             var detail = ""
             if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                let err = obj["error"] as? String { detail = err }
-            throw ApiError("HTTP \(http.statusCode)\(detail.isBlank ? "" : ": \(detail)")")
+            throw ApiError("HTTP \(http.statusCode)\(detail.isBlank ? "" : ": \(detail)")", statusCode: http.statusCode)
         }
         if text.isBlank { return [:] }
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -127,8 +130,44 @@ final class AgentApi: Sendable {
         return RemoteWorkspace(sessions: available, models: modelIds, selectedId: next?.id ?? "", snapshot: history)
     }
 
+    // A missing endpoint means an older server. Authentication and decoding errors must propagate.
+    func sync(preferredId: String, after: String? = nil, baseline: AgentSnapshot? = nil) async throws -> RemoteWorkspace? {
+        var body: [String: Any] = ["session_id": preferredId]
+        if let after { body["after"] = after }
+        if baseline != nil && after != nil { body["delta"] = true }
+        let result: [String: Any]
+        do {
+            result = try await request("POST", "/v1/sync", body: body, waiting: after != nil)
+        } catch let error as ApiError where error.statusCode == 404 {
+            return try await workspace(preferredId: preferredId)
+        }
+        guard let revision = result["revision"] as? String, !revision.isBlank else {
+            throw ApiError("响应缺少同步版本")
+        }
+        if result["unchanged"] as? Bool == true {
+            guard revision == after else { throw ApiError("同步版本不匹配") }
+            return nil
+        }
+        let available = try parseSessions(result)
+        let selected = available.first { $0.id == preferredId } ?? available.first
+        guard let id = result["selected_id"] as? String, id == (selected?.id ?? "") else {
+            throw ApiError("同步会话不匹配")
+        }
+        var snapshot = try parseSnapshot(result)
+        if result["base_revision"] != nil {
+            guard let baseline, let after, result["base_revision"] as? String == after,
+                  id == preferredId, revision != after else { throw ApiError("增量同步版本不匹配") }
+            snapshot = baseline.applying(snapshot)
+        }
+        return try RemoteWorkspace(sessions: available, models: parseModels(result), selectedId: id,
+                                   snapshot: snapshot, revision: revision)
+    }
+
     func sessions() async throws -> [AgentSession] {
-        let result = try await request("GET", "/v1/sessions")
+        try parseSessions(await request("GET", "/v1/sessions"))
+    }
+
+    private func parseSessions(_ result: [String: Any]) throws -> [AgentSession] {
         guard let list = result["sessions"] as? [[String: Any]] else { throw ApiError("响应缺少 sessions") }
         return try list.map { item in
             guard let id = item["id"] as? String else { throw ApiError("响应缺少 id") }
@@ -143,15 +182,22 @@ final class AgentApi: Sendable {
     }
 
     func models() async throws -> [String] {
-        let result = try await request("GET", "/v1/models")
+        try parseModels(await request("GET", "/v1/models"))
+    }
+
+    private func parseModels(_ result: [String: Any]) throws -> [String] {
         guard let list = result["models"] as? [String] else { throw ApiError("响应缺少 models") }
         return list
     }
 
     func snapshot(sessionId: String) async throws -> AgentSnapshot {
-        let result = try await request("GET", "/v1/sessions/\(segment(sessionId))/snapshot")
+        try parseSnapshot(await request("GET", "/v1/sessions/\(segment(sessionId))/snapshot"))
+    }
+
+    private func parseSnapshot(_ result: [String: Any]) throws -> AgentSnapshot {
         guard let rawMessages = result["messages"] as? [[String: Any]] else { throw ApiError("响应缺少 messages") }
         let messages = try rawMessages.map { try AgentMessage.parse($0) }
+        guard Set(messages.map(\.id)).count == messages.count else { throw ApiError("消息编号重复") }
         return AgentSnapshot(messages: messages)
     }
 

@@ -155,6 +155,24 @@ final class ClientFeaturesTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
     }
 
+    func testLiveStepsPreservePublicNotesAndMeasureShortCalls() throws {
+        var raw: [String: Any] = [
+            "id": "m", "role": "assistant", "status": "running",
+            "steps": [
+                ["type": "model", "elapsed_ms": 450, "elapsed_seconds": 0],
+                ["type": "update", "summary": "我先核对。"],
+                ["type": "tool", "name": "查阅记忆", "summary": "工具：memory_read", "status": "running"]
+            ] as [[String: Any]]
+        ]
+        let steps = try AgentMessage.parse(raw).steps
+        XCTAssertEqual(steps.map(\.title), ["模型响应", "进度说明", "查阅记忆"])
+        XCTAssertEqual(steps.first?.durationLabel, "450 毫秒")
+        XCTAssertEqual(steps.dropFirst().first?.summary, "我先核对。")
+        XCTAssertTrue(steps.last?.running == true)
+        raw["status"] = "failed"
+        XCTAssertFalse(try AgentMessage.parse(raw).steps.contains(where: \.running))
+    }
+
     func testParsesMessageSnapshot() throws {
         let json: [String: Any] = [
             "id": "m2", "role": "assistant", "content": "**你好**",

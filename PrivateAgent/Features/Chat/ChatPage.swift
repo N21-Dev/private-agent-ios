@@ -250,7 +250,7 @@ private struct TimelineAnswerView: View {
                                     .foregroundStyle(.tint)
                                 Text(entry.title).font(.headline)
                             }
-                            Text(entry.description).font(.subheadline).foregroundStyle(.secondary)
+                            Text(entry.description).font(.subheadline).foregroundStyle(.primary.opacity(0.7))
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .padding(.bottom, last ? 0 : 16)

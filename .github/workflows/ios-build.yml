@@ -161,10 +161,14 @@ jobs:
           xcrun simctl install "$UDID" "$RUNNER_TEMP/PrivateAgentDerivedData/Build/Products/Debug-iphonesimulator/PrivateAgent.app"
           xcrun simctl ui "$UDID" appearance light
           xcrun simctl launch --terminate-running-process "$UDID" dev.xiaoyn.privateagent
-          sleep 6
+          sleep 9
           xcrun simctl io "$UDID" screenshot build/previews/light.png
+          xcrun simctl launch --terminate-running-process "$UDID" dev.xiaoyn.privateagent -expandSteps
+          sleep 7
+          xcrun simctl io "$UDID" screenshot build/previews/steps.png
+          xcrun simctl launch --terminate-running-process "$UDID" dev.xiaoyn.privateagent
           xcrun simctl ui "$UDID" appearance dark
-          sleep 3
+          sleep 7
           xcrun simctl io "$UDID" screenshot build/previews/dark.png
           xcrun simctl launch --terminate-running-process "$UDID" dev.xiaoyn.privateagent -focusComposer
           sleep 5
@@ -178,11 +182,11 @@ jobs:
           xcrun simctl ui "$UDID" appearance light
           for panel in history settings connection models haptics alerts; do
             SIMCTL_CHILD_PREVIEW_PANEL="$panel" xcrun simctl launch --terminate-running-process "$UDID" dev.xiaoyn.privateagent
-            sleep 4
+            sleep 7
             xcrun simctl io "$UDID" screenshot "build/previews/$panel.png"
           done
           xcrun simctl launch --terminate-running-process "$UDID" dev.xiaoyn.privateagent -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityXXXL
-          sleep 4
+          sleep 7
           xcrun simctl io "$UDID" screenshot build/previews/large-text.png
 
       - name: Upload sample chat previews

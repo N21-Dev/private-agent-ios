@@ -42,16 +42,26 @@ struct RunHeaderView: View {
                 ForEach(message.steps.indices, id: \.self) { index in
                     let step = message.steps[index]
                     RunDisclosure(available: !step.summary.isBlank, feedback: feedback) {
-                        HStack(spacing: 8) {
-                            Image(systemName: step.tool == nil ? "sparkles" : "wrench.and.screwdriver")
-                                .font(.footnote).foregroundStyle(.secondary).frame(width: 20)
-                            Text(step.tool ?? "分析").font(.subheadline)
-                            if let seconds = step.seconds {
-                                Text("\(seconds) 秒").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: step.tool != nil ? "wrench.and.screwdriver" :
+                                    (step.kind == "update" ? "bubble.left" : "sparkles"))
+                                .font(.footnote).foregroundStyle(.secondary).frame(width: 20).accessibilityHidden(true)
+                            let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+                            layout {
+                                Text(step.title).font(.subheadline)
+                                if step.running {
+                                    Text("进行中").font(.caption).foregroundStyle(.tint)
+                                } else {
+                                    if step.failed { Text("失败").font(.caption).foregroundStyle(.red) }
+                                    if let duration = step.durationLabel {
+                                        Text(duration).font(.caption).monospacedDigit().foregroundStyle(.primary.opacity(0.7))
+                                    }
+                                }
                             }
                         }
                     } detail: {
-                        Text(step.summary).font(.subheadline).foregroundStyle(.secondary)
+                        Text(step.summary).font(.subheadline).foregroundStyle(.primary.opacity(0.75))
                             .textSelection(.enabled)
                             .padding(.leading, 28).padding(.bottom, 10)
                     }
@@ -65,7 +75,8 @@ struct RunHeaderView: View {
 
     private func status(_ seconds: Int?) -> some View {
         let separator = type.isAccessibilitySize ? "\n" : " · "
-        let value = statusName(message.status) + (seconds.map { "\(separator)已运行 \($0) 秒" } ?? "")
+        let activeTool = message.steps.last { $0.running && $0.tool != nil }?.tool
+        let value = (activeTool ?? statusName(message.status)) + (seconds.map { "\(separator)已运行 \($0) 秒" } ?? "")
         return HStack(spacing: 5) {
             if message.status.inProgress { ProgressView().controlSize(.mini) }
             Text(value).monospacedDigit()
@@ -75,7 +86,7 @@ struct RunHeaderView: View {
                 .animation(reduceMotion ? nil : .smooth(duration: 0.18), value: seconds)
         }
         .font(.caption)
-        .foregroundStyle(message.status == "failed" ? Color.red : (message.status.inProgress ? .accentColor : .secondary))
+        .foregroundStyle(message.status == "failed" ? Color.red : (message.status.inProgress ? .accentColor : .primary.opacity(0.7)))
     }
 }
 
@@ -86,6 +97,12 @@ private struct RunDisclosure<Label: View, Detail: View>: View {
     @ViewBuilder let detail: () -> Detail
     @State private var open = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    #if DEBUG && targetEnvironment(simulator)
+    private var previewExpanded: Bool {
+        ProcessInfo.processInfo.arguments.contains("-expandSteps")
+    }
+    #endif
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -111,5 +128,8 @@ private struct RunDisclosure<Label: View, Detail: View>: View {
                 label().frame(minHeight: 44).accessibilityElement(children: .combine)
             }
         }
+        #if DEBUG && targetEnvironment(simulator)
+        .onAppear { if previewExpanded { open = true } }
+        #endif
     }
 }

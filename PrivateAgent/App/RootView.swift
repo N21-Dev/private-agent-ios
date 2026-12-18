@@ -59,7 +59,7 @@ struct RootView: View {
             vm.dismissNotice()
         }
         .onAppear {
-            vm.startPolling()
+            if scenePhase == .active { vm.startSync() }
             #if DEBUG && targetEnvironment(simulator)
             if vm.isPreview, let route = ProcessInfo.processInfo.environment["PREVIEW_PANEL"] {
                 panel = Panel(rawValue: route)
@@ -67,7 +67,7 @@ struct RootView: View {
             #endif
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { vm.startPolling() } else { vm.stopPolling() }
+            if phase == .active { vm.startSync() } else { vm.stopSync() }
             if phase == .background { vm.feedback.suspend() }
         }
     }

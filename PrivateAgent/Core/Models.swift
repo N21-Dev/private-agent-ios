@@ -14,6 +14,27 @@ struct RunStep: Equatable, Sendable {
     let tool: String?
     let seconds: Int?
     let summary: String
+    var kind: String = "thinking"
+    var milliseconds: Int? = nil
+    var running = false
+    var failed = false
+
+    var title: String {
+        if let tool { return tool }
+        if kind == "update" { return "进度说明" }
+        return kind == "model" ? "模型响应" : "分析"
+    }
+
+    var durationLabel: String? {
+        if let milliseconds {
+            if milliseconds < 1000 {
+                return milliseconds == 0 ? "不足 1 毫秒" : "\(milliseconds) 毫秒"
+            }
+            let seconds = Double(milliseconds) / 1000
+            return seconds.formatted(.number.precision(.fractionLength(0...1))) + " 秒"
+        }
+        return seconds.map { "\($0) 秒" }
+    }
 }
 
 struct AgentMessage: Identifiable, Equatable, Sendable {
@@ -29,6 +50,21 @@ struct AgentMessage: Identifiable, Equatable, Sendable {
 
 struct AgentSnapshot: Equatable, Sendable {
     var messages: [AgentMessage]
+
+    // The API never deletes or reorders messages. A late reply can update a row above the last one.
+    func applying(_ changes: AgentSnapshot) -> AgentSnapshot {
+        guard !changes.messages.isEmpty else { return self }
+        var merged = self
+        let positions = Dictionary(uniqueKeysWithValues: messages.indices.map { (messages[$0].id, $0) })
+        for message in changes.messages {
+            if let index = positions[message.id] {
+                merged.messages[index] = message
+            } else {
+                merged.messages.append(message)
+            }
+        }
+        return merged
+    }
 }
 
 struct ModelPreset: Equatable, Sendable {
@@ -106,12 +142,17 @@ extension AgentMessage {
                 case "tool":
                     let name = step["name"] as? String ?? ""
                     tool = name.isBlank ? "工具" : name
-                case "thinking":
+                case "thinking", "model", "update":
                     tool = nil
                 default:
                     continue
                 }
-                steps.append(RunStep(tool: tool, seconds: seconds(step), summary: step["summary"] as? String ?? ""))
+                let ms = intValue(step["elapsed_ms"])
+                steps.append(RunStep(tool: tool, seconds: seconds(step), summary: step["summary"] as? String ?? "",
+                                     kind: type, milliseconds: ms.flatMap { $0 >= 0 ? $0 : nil },
+                                     running: step["status"] as? String == "running" &&
+                                         (item["status"] as? String)?.inProgress == true,
+                                     failed: step["status"] as? String == "failed"))
             }
         }
         let name = (item["name"] as? String ?? "")
@@ -130,7 +171,11 @@ extension AgentMessage {
 
 struct ApiError: Error, LocalizedError, Equatable {
     let message: String
-    init(_ message: String) { self.message = message }
+    let statusCode: Int?
+    init(_ message: String, statusCode: Int? = nil) {
+        self.message = message
+        self.statusCode = statusCode
+    }
     var errorDescription: String? { message }
 }
 

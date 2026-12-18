@@ -22,8 +22,29 @@ private final class WorkspaceFixture: URLProtocol {
     override func startLoading() {
         let url = request.url!
         let body: String
+        var status = 200
         switch url.path {
         case "/v1/health": body = #"{"status":"ok"}"#
+        case "/v1/sync":
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Private-Agent-Platform"), "ios")
+            switch url.host {
+            case "sync.example":
+                body = #"{"revision":"one:s1","selected_id":"s1","sessions":[{"id":"s1"}],"models":["example"],"messages":[{"id":"a","role":"assistant","content":"ok"}]}"#
+            case "wait.example":
+                XCTAssertGreaterThan(request.timeoutInterval, 15)
+                body = #"{"revision":"one:s1","unchanged":true}"#
+            case "other.example":
+                body = #"{"revision":"one:s2","selected_id":"s2","sessions":[{"id":"s1"},{"id":"s2"}],"models":[],"messages":[]}"#
+            case "delta.example":
+                body = #"{"revision":"two:s1","base_revision":"one:s1","selected_id":"s1","sessions":[{"id":"s1"}],"models":[],"messages":[{"id":"a","role":"assistant","content":"done"},{"id":"c","role":"assistant","content":"report"}]}"#
+            case "denied.example":
+                status = 401
+                body = "{}"
+            default:
+                status = 404
+                body = "{}"
+            }
         case "/v1/sessions": body = #"{"sessions":[{"id":"s1"},{"id":"s2"}]}"#
         case "/v1/models": body = #"{"models":["example"]}"#
         case "/v1/sessions/s1/messages":
@@ -36,7 +57,7 @@ private final class WorkspaceFixture: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(.badURL))
             return
         }
-        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)
@@ -50,6 +71,75 @@ private func fixtureClient(_ config: ConnectionConfig) -> AgentApi {
 }
 
 final class ConnectionTests: XCTestCase {
+    func testSyncSnapshotAndQuietTimeout() async throws {
+        let client = fixtureClient(ConnectionConfig(url: "https://sync.example", token: "fixture"))
+        let first = try await client.sync(preferredId: "")
+        XCTAssertEqual(first?.revision, "one:s1")
+        XCTAssertEqual(first?.snapshot.messages.first?.content, "ok")
+        XCTAssertEqual(first?.models, ["example"])
+        let waiter = fixtureClient(ConnectionConfig(url: "https://wait.example", token: "fixture"))
+        let quiet = try await waiter.sync(preferredId: "s1", after: first?.revision)
+        XCTAssertNil(quiet)
+    }
+
+    func testSyncRejectsWrongSessionStaleRevisionAndUnauthorized() async {
+        for host in ["other.example", "wait.example", "denied.example", "delta.example"] {
+            let client = fixtureClient(ConnectionConfig(url: "https://\(host)", token: "fixture"))
+            do {
+                _ = try await client.sync(preferredId: "s1", after: "stale:s1")
+                XCTFail("Invalid sync response accepted: \(host)")
+            } catch {
+                if host == "denied.example" { XCTAssertEqual((error as? ApiError)?.statusCode, 401) }
+            }
+        }
+    }
+
+    func testDeltaCanFinishAnEarlierReplyAndAppendAReport() async throws {
+        let client = fixtureClient(ConnectionConfig(url: "https://delta.example", token: "fixture"))
+        let history = AgentSnapshot(messages: [
+            AgentMessage(id: "a", role: "assistant", content: "", status: "running"),
+            AgentMessage(id: "b", role: "user", content: "follow-up")
+        ])
+        let update = try await client.sync(preferredId: "s1", after: "one:s1", baseline: history)
+        XCTAssertEqual(update?.snapshot.messages.map(\.content), ["done", "follow-up", "report"])
+        XCTAssertEqual(update?.revision, "two:s1")
+        XCTAssertEqual(history.messages.first?.status, "running")
+        do {
+            _ = try await client.sync(preferredId: "s1", after: "stale:s1", baseline: history)
+            XCTFail("Mismatched delta accepted")
+        } catch {
+            XCTAssertEqual((error as? ApiError)?.message, "增量同步版本不匹配")
+        }
+    }
+
+    @MainActor
+    func testProgressFitsSmallAndLargeTextWithoutAnimations() {
+        let feedback = HapticsEngine()
+        for type in [DynamicTypeSize.large, .accessibility5] {
+            for scheme in [ColorScheme.light, .dark] {
+                let step = RunStep(tool: "正在安排后台查询", seconds: nil, summary: "示例", kind: "tool", running: true)
+                let message = AgentMessage(id: "a", role: "assistant", content: "示例", status: "running",
+                                           elapsedSeconds: 999, steps: [step])
+                let view = RunHeaderView(feedback: feedback, message: message)
+                    .transaction { $0.disablesAnimations = true }
+                    .environment(\.colorScheme, scheme)
+                    .dynamicTypeSize(type)
+                let host = UIHostingController(rootView: view)
+                let fit = host.sizeThatFits(in: CGSize(width: 335, height: 667))
+                XCTAssertLessThanOrEqual(fit.width, 336)
+                XCTAssertGreaterThanOrEqual(fit.height, 44)
+                XCTAssertLessThan(fit.height, 667)
+            }
+        }
+    }
+
+    func testSyncFallsBackToLegacyWorkspaceWhenEndpointAbsent() async throws {
+        let client = fixtureClient(ConnectionConfig(url: "https://nas.example", token: "fixture"))
+        let legacy = try await client.sync(preferredId: "s2")
+        XCTAssertEqual(legacy?.selectedId, "s2")
+        XCTAssertNil(legacy?.revision)
+    }
+
     @MainActor
     func testComposerFitsSmallPhoneLandscapeAndAccessibilityText() {
         let vm = AgentStore(store: TestConnectionStore(), makeClient: fixtureClient)

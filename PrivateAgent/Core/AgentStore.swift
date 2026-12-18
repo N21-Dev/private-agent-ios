@@ -15,7 +15,9 @@ final class AgentStore: ObservableObject {
     private var quotes: [String: String] = [:]
     private var pendingMessage: (session: String, clean: String, clientId: String)?
     private var syncTask: Task<Void, Never>?
-    private var pollTask: Task<Void, Never>?
+    private var foreground = false
+    private var revision: String?
+    private var loadedSessionId = ""
 
     @Published var config: ConnectionConfig
     @Published var connected = false
@@ -97,6 +99,8 @@ final class AgentStore: ObservableObject {
         quotes = [:]
         previewHistory = [:]
         pendingMessage = nil
+        revision = nil
+        loadedSessionId = ""
         setSelected("")
         sessions = []
         models = []
@@ -117,6 +121,7 @@ final class AgentStore: ObservableObject {
         guard selectedId != id else { return }
         location = nil
         selectedId = id
+        if !isPreview { messages = [] }
     }
 
     // MARK: - 连接
@@ -148,7 +153,9 @@ final class AgentStore: ObservableObject {
             let client = self.makeClient(candidate)
             let switching = self.config != candidate
             try await client.health()
-            let workspace = try await client.workspace(preferredId: switching ? "" : self.selectedId)
+            guard let workspace = try await client.sync(preferredId: switching ? "" : self.selectedId) else {
+                throw ApiError("缺少初始会话")
+            }
             try Task.checkCancellation()
             // Keep the previous connection and drafts until every read and the Keychain write succeed.
             if !restoring { try self.store.save(candidate) }
@@ -197,33 +204,9 @@ final class AgentStore: ObservableObject {
         if isPreview { savePreview() }
         setSelected(id)
         display(previewHistory[id] ?? AgentSnapshot(messages: []))
-        if connected { refresh() }
-    }
-
-    func refresh(quiet: Bool = false) {
-        if !connected || working { return }
-        if quiet {
-            guard syncTask == nil else { return }
-            syncTask = Task { [weak self] in
-                guard let self, !Task.isCancelled else { return }
-                // A cancelled request may finish after another refresh has started.
-                defer { if !Task.isCancelled { self.syncTask = nil } }
-                let before = self.messages.latestReply()
-                let id = self.selectedId
-                do {
-                    try await self.loadRemote()
-                    if !Task.isCancelled, id == self.selectedId, self.messages.hasNewReply(before: before) {
-                        self.feedback.confirm()
-                    }
-                } catch {
-                    guard !Task.isCancelled, !(error is CancellationError) else { return }
-                    self.connected = false
-                    self.notice = "同步中断，请重新连接"
-                }
-            }
-            return
+        if connected {
+            runAction(onError: { self.connected = false }) { try await self.loadRemote() }
         }
-        runAction(onError: { self.connected = false }) { try await self.loadRemote() }
     }
 
     private func cancelRefresh() {
@@ -231,14 +214,27 @@ final class AgentStore: ObservableObject {
         syncTask = nil
     }
 
-    private func loadRemote() async throws {
+    private func loadRemote(waitForChanges: Bool = false) async throws {
         guard let client = api else { return }
-        let workspace = try await client.workspace(preferredId: selectedId)
+        let id = selectedId
+        let workspace: RemoteWorkspace
+        if let revision {
+            let waiting = waitForChanges && id == loadedSessionId
+            guard let update = try await client.sync(preferredId: id, after: waiting ? revision : nil,
+                                                     baseline: waiting ? AgentSnapshot(messages: messages) : nil)
+            else { return }
+            workspace = update
+        } else {
+            workspace = try await client.workspace(preferredId: id)
+        }
         try Task.checkCancellation()
+        guard api === client, selectedId == id else { return }
         apply(workspace)
     }
 
     private func apply(_ workspace: RemoteWorkspace) {
+        revision = workspace.revision
+        loadedSessionId = workspace.selectedId
         if sessions != workspace.sessions { sessions = workspace.sessions }
         if models != workspace.models { models = workspace.models }
         setSelected(workspace.selectedId)
@@ -363,6 +359,8 @@ final class AgentStore: ObservableObject {
                                      preset: self.presets.entries[session.model])
             self.pendingMessage = nil
             self.feedback.sent()
+            // An accepted send advances the revision. The foreground loop can now fetch just those rows.
+            if self.revision != nil && self.foreground { return }
             do {
                 try await self.loadRemote()
             } catch {
@@ -371,22 +369,49 @@ final class AgentStore: ObservableObject {
         }
     }
 
-    // MARK: - 轮询（对应 Android 3 秒前台轮询）
+    // MARK: - 前台同步
 
-    func startPolling() {
-        stopPolling()
-        pollTask = Task { [weak self] in
+    func startSync() {
+        foreground = true
+        resumeSync()
+    }
+
+    private func resumeSync() {
+        guard foreground, connected, !working, syncTask == nil else { return }
+        syncTask = Task { [weak self] in
+            var failures = 0
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 3_000_000_000)
-                if Task.isCancelled { break }
-                self?.refresh(quiet: true)
+                guard let self, self.foreground, self.connected, !self.working else { return }
+                do {
+                    if self.revision == nil { try await Task.sleep(for: .seconds(3)) }
+                    let before = self.messages.latestReply()
+                    let id = self.selectedId
+                    try await self.loadRemote(waitForChanges: true)
+                    try Task.checkCancellation()
+                    failures = 0
+                    if id == self.selectedId, self.messages.hasNewReply(before: before) {
+                        self.feedback.confirm()
+                    }
+                    // Coalesce rapid tool updates without delaying the first response.
+                    if self.revision != nil { try await Task.sleep(for: .milliseconds(150)) }
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    failures += 1
+                    let status = (error as? ApiError)?.statusCode
+                    if failures >= 3 || status == 401 || status == 403 {
+                        self.connected = false
+                        self.notice = "同步中断，请重新连接"
+                        self.syncTask = nil
+                        return
+                    }
+                    try? await Task.sleep(for: .seconds(failures))
+                }
             }
         }
     }
 
-    func stopPolling() {
-        pollTask?.cancel()
-        pollTask = nil
+    func stopSync() {
+        foreground = false
         cancelRefresh()
     }
 
@@ -399,7 +424,10 @@ final class AgentStore: ObservableObject {
         working = true
         Task { [weak self] in
             guard let self else { return }
-            defer { self.working = false }
+            defer {
+                self.working = false
+                self.resumeSync()
+            }
             do {
                 try await block()
             } catch is CancellationError {
