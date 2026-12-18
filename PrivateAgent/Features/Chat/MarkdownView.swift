@@ -177,7 +177,6 @@ private func parseMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
 }
 
 struct MarkdownView: View {
-    @Environment(\.palette) private var c
     let content: String
 
     @State private var blocks: [MarkdownBlock] = []
@@ -205,46 +204,44 @@ struct MarkdownView: View {
     private func blockView(_ kind: MarkdownBlock.Kind) -> some View {
         switch kind {
         case .heading(let level, let segs):
-            let font: Font = level == 1 ? AppType.headlineSmall : (level == 2 ? AppType.titleLarge : AppType.titleMedium)
-            Text(inline(segs)).font(font).foregroundStyle(c.onSurface)
+            let font: Font = level == 1 ? .title2.bold() : (level == 2 ? .title3.bold() : .headline)
+            Text(inline(segs)).font(font).accessibilityAddTraits(.isHeader)
         case .paragraph(let segs):
             Text(inline(segs))
-                .font(AppType.bodyLarge)
-                .foregroundStyle(c.onSurface)
-                .lineSpacing(AppType.bodyLargeLineHeight - 19)
+                .font(.body)
+                .lineSpacing(4)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         case .bullet(let segs):
             HStack(alignment: .top, spacing: 8) {
-                Text("•").font(AppType.bodyLarge).foregroundStyle(c.onSurface)
-                Text(inline(segs)).font(AppType.bodyLarge).foregroundStyle(c.onSurface)
-                    .lineSpacing(AppType.bodyLargeLineHeight - 19)
+                Text("•").foregroundStyle(.secondary)
+                Text(inline(segs)).font(.body)
+                    .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .textSelection(.enabled)
         case .ordered(let number, let segs):
             HStack(alignment: .top, spacing: 6) {
-                Text("\(number).").font(AppType.bodyLarge).foregroundStyle(c.onSurface)
-                Text(inline(segs)).font(AppType.bodyLarge).foregroundStyle(c.onSurface)
-                    .lineSpacing(AppType.bodyLargeLineHeight - 19)
+                Text("\(number).").font(.body.monospacedDigit()).foregroundStyle(.secondary)
+                Text(inline(segs)).font(.body)
+                    .lineSpacing(4)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .textSelection(.enabled)
         case .quote(let segs):
             HStack(alignment: .top, spacing: 10) {
-                Rectangle().fill(c.outlineVariant).frame(width: 3)
-                Text(inline(segs)).font(AppType.bodyLarge).foregroundStyle(c.onSurfaceVariant)
+                Capsule().fill(.quaternary).frame(width: 3)
+                Text(inline(segs)).font(.body).foregroundStyle(.secondary).textSelection(.enabled)
             }
         case .codeBlock(let code):
             Text(code)
-                .font(.system(size: 14, design: .monospaced))
-                .foregroundStyle(c.onSurface)
+                .font(.system(.subheadline, design: .monospaced))
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(c.surfaceContainer, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
                 .textSelection(.enabled)
         case .divider:
-            Rectangle().fill(c.outlineVariant).frame(height: 1)
+            Divider()
         }
     }
 
@@ -256,20 +253,20 @@ struct MarkdownView: View {
                 out += AttributedString(seg.text)
             case .bold:
                 var a = AttributedString(seg.text)
-                a.font = .system(size: 16, weight: .semibold)
+                a.inlinePresentationIntent = .stronglyEmphasized
                 out += a
             case .italic:
                 var a = AttributedString(seg.text)
-                a.font = .system(size: 16).italic()
+                a.inlinePresentationIntent = .emphasized
                 out += a
             case .code:
                 var a = AttributedString(seg.text)
-                a.font = .system(size: 14, design: .monospaced)
-                a.backgroundColor = c.surfaceContainerHigh
+                a.font = .system(.subheadline, design: .monospaced)
+                a.backgroundColor = Color(uiColor: .tertiarySystemFill)
                 out += a
             case .link(let url):
                 var a = AttributedString(seg.text)
-                a.foregroundColor = c.primary
+                a.foregroundColor = .accentColor
                 a.underlineStyle = .single
                 if let parsed = URL(string: url) {
                     a.link = parsed

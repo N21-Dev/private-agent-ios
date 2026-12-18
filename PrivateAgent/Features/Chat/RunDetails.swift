@@ -1,8 +1,5 @@
 import SwiftUI
 
-// MARK: - 运行过程（对照 RunDetails.kt）
-
-/// 每秒刷新一次经过秒数（对照 elapsedTime composable）
 struct ElapsedTicker<Content: View>: View {
     let start: Double
     @ViewBuilder let content: (Int) -> Content
@@ -15,174 +12,99 @@ struct ElapsedTicker<Content: View>: View {
     }
 }
 
-private struct ChevronView: View {
-    @Environment(\.palette) private var c
-    let open: Bool
-    var body: some View {
-        Image(systemName: AppIcon.chevronRight)
-            .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(c.onSurfaceVariant)
-            .frame(width: 18, height: 18)
-            .rotationEffect(.degrees(open ? 90 : 0))
-            .animation(AppMotion.chevron, value: open)
-    }
-}
-
-/// 对照 Reveal：expandVertically spring(.90, 435) + fadeIn 165 / shrink 185 + fadeOut 120
-private struct Reveal<Content: View>: View {
-    let open: Bool
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        if open {
-            content()
-                .transition(.asymmetric(
-                    insertion: .opacity.animation(AppMotion.revealFade)
-                        .combined(with: .offset(y: -8).animation(AppMotion.reveal)),
-                    removal: .opacity.animation(AppMotion.revealOutFade)
-                        .combined(with: .offset(y: -6).animation(AppMotion.revealOut))
-                ))
-        }
-    }
-}
-
 struct RunHeaderView: View {
-    @Environment(\.palette) private var c
-    @ObservedObject var feedback: HapticsEngine
+    let feedback: HapticsEngine
     let message: AgentMessage
-
-    @State private var open = false
     @State private var sampledAt = ProcessInfo.processInfo.systemUptime
-
-    private var running: Bool { message.status.inProgress }
-    private var available: Bool { !message.steps.isEmpty }
-
-    private var displayStatus: String {
-        let seconds = message.elapsedSeconds.map { " · 已运行 \($0) 秒" } ?? ""
-        return statusName(message.status) + seconds
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(spacing: 0) {
-            statusHeader
-            Reveal(open: open && available) { stepList }
-        }
-    }
-
-    @ViewBuilder
-    private var statusHeader: some View {
-        if running {
-            ElapsedTicker(start: sampledAt) { seconds in
-                headerRow(status: "\(statusName(message.status)) · 已运行 \((message.elapsedSeconds ?? 0) + seconds) 秒")
+        RunDisclosure(available: !message.steps.isEmpty, feedback: feedback) {
+            HStack(spacing: 10) {
+                Mark(34)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(message.name).font(.subheadline.weight(.semibold))
+                    if message.status.inProgress {
+                        ElapsedTicker(start: sampledAt) { seconds in
+                            status((message.elapsedSeconds ?? 0) + seconds)
+                        }
+                        .onChange(of: message.elapsedSeconds) { _, _ in
+                            sampledAt = ProcessInfo.processInfo.systemUptime
+                        }
+                    } else {
+                        status(message.elapsedSeconds)
+                    }
+                }
             }
-            .onChange(of: message.elapsedSeconds) { _, _ in
-                sampledAt = ProcessInfo.processInfo.systemUptime
-            }
-        } else {
-            headerRow(status: displayStatus)
-        }
-    }
-
-    private var stepList: some View {
-        HStack(alignment: .top, spacing: 0) {
-            Rectangle().fill(c.outlineVariant).frame(width: 2)
+        } detail: {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(message.steps.indices, id: \.self) { index in
-                    StepRowView(step: message.steps[index], feedback: feedback)
-                }
-            }
-            .padding(.leading, 18)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.leading, 18)
-        .padding(.vertical, 6)
-    }
-
-    private func headerRow(status: String) -> some View {
-        Button {
-            guard available else { return }
-            feedback.expand(!open)
-            withAnimation(AppMotion.reveal) { open.toggle() }
-        } label: {
-            HStack(spacing: 0) {
-                Mark(37)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(message.name)
-                        .font(AppType.titleMedium)
-                        .foregroundStyle(c.onSurface)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    HStack(spacing: 4) {
-                        Text(status)
-                            .font(AppType.bodySmall)
-                            .monospacedDigit()
-                            .foregroundStyle(running ? c.primary : (message.status == "failed" ? c.error : c.onSurfaceVariant))
-                        if available {
-                            Spacer().frame(width: 4)
-                            ChevronView(open: open)
+                    let step = message.steps[index]
+                    RunDisclosure(available: !step.summary.isBlank, feedback: feedback) {
+                        HStack(spacing: 8) {
+                            Image(systemName: step.tool == nil ? "sparkles" : "wrench.and.screwdriver")
+                                .font(.footnote).foregroundStyle(.secondary).frame(width: 20)
+                            Text(step.tool ?? "分析").font(.subheadline)
+                            if let seconds = step.seconds {
+                                Text("\(seconds) 秒").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                            }
                         }
-                        Spacer(minLength: 0)
+                    } detail: {
+                        Text(step.summary).font(.subheadline).foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .padding(.leading, 28).padding(.bottom, 10)
                     }
                 }
-                .padding(.leading, 11)
             }
-            .frame(minHeight: 50)
-            .contentShape(Rectangle())
+            .padding(.leading, 16)
+            .overlay(alignment: .leading) { Rectangle().fill(.quaternary).frame(width: 2) }
+            .padding(.leading, 16).padding(.vertical, 6)
         }
-        .buttonStyle(.plain)
-        .disabled(!available)
-        .accessibilityLabel("\(message.name)，\(status)")
-        .accessibilityValue(available ? (open ? "运行过程已展开" : "运行过程已收起") : "")
+    }
+
+    private func status(_ seconds: Int?) -> some View {
+        let value = statusName(message.status) + (seconds.map { " · 已运行 \($0) 秒" } ?? "")
+        return HStack(spacing: 5) {
+            if message.status.inProgress { ProgressView().controlSize(.mini) }
+            Text(value).monospacedDigit()
+                .contentTransition(reduceMotion ? .identity : .numericText())
+                .animation(reduceMotion ? nil : .smooth(duration: 0.18), value: seconds)
+        }
+        .font(.caption)
+        .foregroundStyle(message.status == "failed" ? Color.red : (message.status.inProgress ? .accentColor : .secondary))
     }
 }
 
-private struct StepRowView: View {
-    @Environment(\.palette) private var c
-    let step: RunStep
-    @ObservedObject var feedback: HapticsEngine
-
+private struct RunDisclosure<Label: View, Detail: View>: View {
+    let available: Bool
+    let feedback: HapticsEngine
+    @ViewBuilder let label: () -> Label
+    @ViewBuilder let detail: () -> Detail
     @State private var open = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let available = !step.summary.isBlank
-        let base = step.tool.map { "调用 \($0)" } ?? "思考"
-        let label = base + (step.seconds.map { " · \($0) 秒" } ?? "")
         VStack(alignment: .leading, spacing: 0) {
-            Button {
-                guard available else { return }
-                feedback.expand(!open)
-                withAnimation(AppMotion.reveal) { open.toggle() }
-            } label: {
-                HStack(spacing: 0) {
-                    Image(systemName: step.tool != nil ? AppIcon.build : AppIcon.lightbulb)
-                        .font(.system(size: 14))
-                        .foregroundStyle(c.onSurfaceVariant)
-                        .frame(width: 17, height: 17)
-                    Text(label)
-                        .font(AppType.bodyMedium)
-                        .foregroundStyle(c.onSurface)
-                        .padding(.horizontal, 9)
-                    if available {
-                        Spacer(minLength: 4)
-                        ChevronView(open: open)
+            if available {
+                Button {
+                    feedback.expand(!open)
+                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.26)) { open.toggle() }
+                } label: {
+                    HStack(spacing: 8) {
+                        label()
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.bold()).foregroundStyle(.secondary)
+                            .rotationEffect(.degrees(open ? 90 : 0))
+                            .accessibilityHidden(true)
                     }
-                    Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
-                .frame(minHeight: 48)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(!available)
-            .accessibilityLabel(label)
-            .accessibilityValue(available ? (open ? "详情已展开" : "详情已收起") : "")
-
-            Reveal(open: open && available) {
-                Text(step.summary)
-                    .font(AppType.bodyMedium)
-                    .foregroundStyle(c.onSurfaceVariant)
-                    .textSelection(.enabled)
-                    .padding(.leading, 26)
-                    .padding(.bottom, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                .buttonStyle(.plain)
+                .accessibilityValue(open ? "已展开" : "已收起")
+                if open { detail().transition(.opacity) }
+            } else {
+                label().frame(minHeight: 44).accessibilityElement(children: .combine)
             }
         }
     }

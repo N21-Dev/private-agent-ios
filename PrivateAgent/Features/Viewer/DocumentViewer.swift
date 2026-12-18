@@ -104,7 +104,6 @@ struct PreviewFile: Sendable {
 }
 
 struct DocumentViewer: View {
-    @Environment(\.palette) private var c
     let url: URL
     let close: () -> Void
 
@@ -113,31 +112,13 @@ struct DocumentViewer: View {
     @State private var error = ""
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                ToolButton(icon: AppIcon.close, label: "关闭预览", onClick: close)
-                Text(url.lastPathComponent)
-                    .font(AppType.titleMedium)
-                    .foregroundStyle(c.onSurface)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                ToolButton(icon: AppIcon.share, label: "分享文件", enabled: file != nil) {
-                    sharing = true
-                }
-            }
-            .padding(6)
-
+        NavigationStack {
             Group {
                 if !error.isBlank {
-                    Text(error)
-                        .font(AppType.bodyMedium)
-                        .foregroundStyle(c.onSurfaceVariant)
-                        .padding(22)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    ContentUnavailableView("无法预览", systemImage: "doc.badge.ellipsis", description: Text(error))
                 } else if let file, let text = file.text {
                     if text.isBlank {
-                        Text("文档没有可预览的内容").font(AppType.bodyMedium).padding(20)
+                        ContentUnavailableView("空文档", systemImage: "doc")
                     } else {
                         ScrollView {
                             if file.markdown {
@@ -145,8 +126,7 @@ struct DocumentViewer: View {
                                     .padding(20)
                             } else {
                                 Text(text)
-                                    .font(AppType.bodyLarge)
-                                    .foregroundStyle(c.onSurface)
+                                    .font(.body)
                                     .textSelection(.enabled)
                                     .padding(20)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -156,10 +136,19 @@ struct DocumentViewer: View {
                 } else if let file {
                     QuickLookPreview(url: file.url)
                 } else {
-                    ProgressView().progressViewStyle(.linear).frame(maxWidth: .infinity)
+                    ProgressView("正在读取文档")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle(url.lastPathComponent)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { CloseButton(action: close) }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("分享文件", systemImage: "square.and.arrow.up") { sharing = true }
+                        .disabled(file == nil)
+                }
+            }
         }
         .sheet(isPresented: $sharing) {
             if let file { ShareSheet(items: [file.url]) }

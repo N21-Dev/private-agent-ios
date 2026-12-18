@@ -187,35 +187,27 @@ final class VoiceController: NSObject, ObservableObject, SFSpeechRecognizerDeleg
     }
 }
 
-struct VoiceButton: View {
-    @Environment(\.palette) private var c
-    @ObservedObject var voice: VoiceController
-
-    var body: some View {
-        if voice.finishing {
-            ProgressView().frame(width: 48, height: 48).accessibilityLabel("正在转写")
-        } else if voice.active {
-            ToolButton(icon: AppIcon.stopCircle, label: "结束语音", tint: c.primary, onClick: voice.finish)
-        } else {
-            ToolButton(icon: AppIcon.micNone, label: "系统语音输入", onClick: voice.start)
-        }
-    }
-}
-
 struct VoicePermissionPrompt: View {
     @ObservedObject var voice: VoiceController
 
     var body: some View {
-        VStack(spacing: 16) {
-            Text("需要麦克风与语音识别权限")
-                .font(AppType.titleMedium)
-            Button("继续") {
-                voice.requestPermissionsAndStart()
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    Image(systemName: "waveform").font(.largeTitle).foregroundStyle(.tint)
+                    Text("语音输入").font(.title2.bold())
+                    Text("转写需要麦克风与语音识别权限。文字会先放入输入框，由你确认发送。")
+                        .multilineTextAlignment(.center).foregroundStyle(.secondary)
+                    Button("继续", action: voice.requestPermissionsAndStart)
+                        .buttonStyle(.borderedProminent).controlSize(.large)
+                }
+                .padding(24)
             }
-            .buttonStyle(.borderedProminent)
-            Button("取消") { voice.needsPermission = false }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { CloseButton { voice.needsPermission = false } }
+            }
         }
-        .padding(24)
-        .presentationDetents([.height(200)])
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
 }

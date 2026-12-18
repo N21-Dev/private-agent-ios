@@ -2,24 +2,38 @@ import CoreHaptics
 import SwiftUI
 import UIKit
 
-// 对照 Android TouchFeedback.kt：五种脉冲 + 可调力度/时长，iOS 用 CoreHaptics（强度/锐度）表达
 enum Pulse: CaseIterable {
-    case tick, open, close, done, error
+    case tick, open, close, sent, done, error
 
-    /// 归一化包络（与 Android 相同，0 表示静默收尾）
-    var shape: [Float] {
+    private var shape: [Float] {
         switch self {
         case .tick: return []
-        case .open: return [0.20, 0.48, 0.78, 0.32, 0]
-        case .close: return [0.65, 0.40, 0.20, 0]
-        case .done: return [0.32, 0.78, 1.0, 0.54, 0.18, 0]
-        case .error: return [0.85, 0.30, 0.0, 0.90, 0.44, 0]
+        case .open: return [0.08, 0.32, 0.60, 0.76, 0]
+        case .close: return [0.65, 0.39, 0.18, 0]
+        case .sent: return [0.18, 0.82, 0.34, 0]
+        case .done: return [0.20, 0.55, 0.12, 0.15, 0.82, 0.40, 0]
+        case .error: return [0.9, 0.54, 0, 0, 0.96, 0.48, 0]
         }
     }
 
     func amplitudes(strength: Float) -> [Int] {
-        let clamped = min(max(strength, 0), 1)
-        return shape.map { Int((($0 * clamped * 255).rounded())) }
+        let level = min(max(strength, 0), 1)
+        return shape.map { Int(($0 * level * 255).rounded()) }
+    }
+
+    func pattern(strength: Float, duration: Float, sharpness: Float) throws -> CHHapticPattern {
+        let levels = amplitudes(strength: strength)
+        let seconds = Double(duration) / 1000
+        let event = CHHapticEvent(eventType: .hapticContinuous, parameters: [
+            .init(parameterID: .hapticIntensity, value: 1),
+            .init(parameterID: .hapticSharpness, value: sharpness)
+        ], relativeTime: 0, duration: seconds)
+        let curve = CHHapticParameterCurve(parameterID: .hapticIntensityControl, controlPoints:
+            levels.enumerated().map { index, level in
+                .init(relativeTime: seconds * Double(index) / Double(max(1, levels.count - 1)),
+                      value: Float(level) / 255)
+            }, relativeTime: 0)
+        return try CHHapticPattern(events: [event], parameterCurves: [curve])
     }
 }
 
@@ -28,227 +42,160 @@ final class HapticsEngine: ObservableObject {
     private let defaults = UserDefaults.standard
     private var engine: CHHapticEngine?
     private var lastTick = 0.0
+    let canShape = CHHapticEngine.capabilitiesForHardware().supportsHaptics
 
-    let supportsCoreHaptics: Bool = CHHapticEngine.capabilitiesForHardware().supportsHaptics
-    let canShape: Bool
-
-    @Published var strength: Float
-    @Published var duration: Float
-    @Published var sharpness: Float
-    @Published var enabled: Bool
+    @Published private(set) var enabled: Bool
+    @Published private(set) var strength: Float
+    @Published private(set) var duration: Float
+    @Published private(set) var sharpness: Float
 
     init() {
-        let defaults = UserDefaults.standard
-        let rawStrength: Float = defaults.object(forKey: "interaction.strength") != nil ? defaults.float(forKey: "interaction.strength") : 0.65
-        let rawDuration: Float = defaults.object(forKey: "interaction.duration") != nil ? defaults.float(forKey: "interaction.duration") : 60
-        let rawSharpness: Float = defaults.object(forKey: "interaction.sharpness") != nil ? defaults.float(forKey: "interaction.sharpness") : 0.5
-        strength = min(max(rawStrength, 0.15), 1.0)
-        duration = min(max(rawDuration, 30), 150)
-        sharpness = min(max(rawSharpness, 0), 1.0)
-        if defaults.object(forKey: "interaction.touch_feedback") == nil {
-            enabled = true
-        } else {
-            enabled = defaults.bool(forKey: "interaction.touch_feedback")
-        }
-        canShape = supportsCoreHaptics
-        prepareEngine()
+        let prefs = UserDefaults.standard
+        prefs.register(defaults: ["interaction.touch_feedback": true, "interaction.strength": 0.65,
+                                  "interaction.duration": 60, "interaction.sharpness": 0.5])
+        enabled = prefs.bool(forKey: "interaction.touch_feedback")
+        strength = min(max(prefs.float(forKey: "interaction.strength"), 0.15), 1)
+        duration = min(max(prefs.float(forKey: "interaction.duration"), 30), 150)
+        sharpness = min(max(prefs.float(forKey: "interaction.sharpness"), 0), 1)
     }
 
-    private func prepareEngine() {
-        guard supportsCoreHaptics else { return }
-        do {
-            let e = try CHHapticEngine()
-            e.isAutoShutdownEnabled = true
-            e.stoppedHandler = { _ in }
-            e.resetHandler = { [weak self] in
-                Task { @MainActor in self?.restartEngine() }
-            }
-            try e.start()
-            engine = e
-        } catch {
-            engine = nil
-        }
-    }
-
-    private func restartEngine() {
-        do {
-            try engine?.start()
-        } catch {
-            prepareEngine()
-        }
+    func suspend() {
+        engine?.stop(completionHandler: nil)
+        engine = nil
     }
 
     func toggle(_ value: Bool) {
         enabled = value
         defaults.set(value, forKey: "interaction.touch_feedback")
-        if value { confirm() } else { engine?.stop(completionHandler: nil) }
+        if value { select() } else { suspend() }
     }
 
     func tune(level: Float? = nil, millis: Float? = nil, sharp: Float? = nil) {
-        if let level { strength = min(max(level, 0.15), 1.0) }
+        if let level { strength = min(max(level, 0.15), 1) }
         if let millis { duration = min(max(millis, 30), 150) }
-        if let sharp { sharpness = min(max(sharp, 0), 1.0) }
+        if let sharp { sharpness = min(max(sharp, 0), 1) }
         defaults.set(strength, forKey: "interaction.strength")
         defaults.set(duration, forKey: "interaction.duration")
         defaults.set(sharpness, forKey: "interaction.sharpness")
-        confirm()
     }
 
     func select() { play(.tick) }
     func expand(_ open: Bool) { play(open ? .open : .close) }
+    func sent() { play(.sent) }
     func confirm() { play(.done) }
     func reject() { play(.error) }
 
     private func play(_ pulse: Pulse) {
-        let now = ProcessInfo.processInfo.systemUptime
+        guard enabled, UIApplication.shared.applicationState == .active else { return }
         if pulse == .tick {
-            if now - lastTick < 0.08 { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - lastTick >= 0.08 else { return }
             lastTick = now
-        }
-        guard enabled else { return }
-        guard pulse != .tick, canShape, let engine else {
-            fallback(pulse)
+            UISelectionFeedbackGenerator().selectionChanged()
             return
         }
-        do {
-            let pattern = try pattern(for: pulse)
-            let player = try engine.makePlayer(with: pattern)
-            try player.start(atTime: CHHapticTimeImmediate)
-        } catch {
-            fallback(pulse)
+        if canShape {
+            do {
+                if engine == nil {
+                    let newEngine = try CHHapticEngine()
+                    newEngine.playsHapticsOnly = true
+                    newEngine.isAutoShutdownEnabled = true
+                    engine = newEngine
+                }
+                if let engine {
+                    // A previous pattern may have ended with automatic shutdown.
+                    try engine.start()
+                    let pattern = try pulse.pattern(strength: strength, duration: duration, sharpness: sharpness)
+                    let player = try engine.makePlayer(with: pattern)
+                    try player.start(atTime: CHHapticTimeImmediate)
+                    return
+                }
+            } catch { suspend() }
         }
-    }
-
-    private func pattern(for pulse: Pulse) throws -> CHHapticPattern {
-        let amplitudes = pulse.amplitudes(strength: strength)
-        let count = amplitudes.count
-        let segmentMs = max(1.0, Double(duration) / Double(count))
-        var events: [CHHapticEvent] = []
-        for (index, amp) in amplitudes.enumerated() {
-            if amp <= 0 { continue } // 静默段：不产生事件，保持时间轴上的间隔
-            let time = Double(index) * segmentMs / 1000.0
-            events.append(CHHapticEvent(
-                eventType: .hapticTransient,
-                parameters: [
-                    .init(parameterID: .hapticIntensity, value: Float(amp) / 255.0),
-                    .init(parameterID: .hapticSharpness, value: sharpness),
-                ],
-                relativeTime: time
-            ))
-        }
-        if events.isEmpty {
-            events.append(CHHapticEvent(eventType: .hapticTransient, parameters: [
-                .init(parameterID: .hapticIntensity, value: 0.1),
-                .init(parameterID: .hapticSharpness, value: sharpness),
-            ], relativeTime: 0))
-        }
-        return try CHHapticPattern(events: events, parameters: [])
-    }
-
-    /// 设备不支持 CoreHaptics 或脉冲为 TICK 时使用系统触感
-    private func fallback(_ pulse: Pulse) {
         switch pulse {
-        case .tick:
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        case .open:
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred(intensity: CGFloat(strength))
-        case .close:
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: CGFloat(strength))
-        case .done:
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-        case .error:
-            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        case .tick: break
+        case .open, .close, .sent:
+            UIImpactFeedbackGenerator(style: pulse == .sent ? .light : .soft)
+                .impactOccurred(intensity: CGFloat(strength))
+        case .done: UINotificationFeedbackGenerator().notificationOccurred(.success)
+        case .error: UINotificationFeedbackGenerator().notificationOccurred(.error)
         }
     }
 }
-
-// MARK: - 触感调节页（对照 HapticPage）
 
 struct HapticPage: View {
-    @Environment(\.palette) private var c
     @ObservedObject var feedback: HapticsEngine
+    @State private var preview = ""
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                ToggleRowView(icon: AppIcon.vibration, label: "操作触感", checked: feedback.enabled,
-                              onChange: feedback.toggle)
-                if feedback.canShape {
-                    TuningView(label: "力度", value: feedback.strength, range: 0.15...1.0, enabled: feedback.enabled,
-                               format: { "\(Int(($0 * 100).rounded()))%" }) { feedback.tune(level: $0) }
-                    TuningView(label: "时长", value: feedback.duration, range: 30...150, enabled: feedback.enabled,
-                               format: { "\(Int($0.rounded())) ms" }) { feedback.tune(millis: $0) }
-                    TuningView(label: "锐度", value: feedback.sharpness, range: 0...1.0, enabled: feedback.enabled,
-                               format: { "\(Int(($0 * 100).rounded()))%" }) { feedback.tune(sharp: $0) }
-                } else {
-                    Text("当前设备使用系统触感")
-                        .font(AppType.bodyMedium)
-                        .foregroundStyle(c.onSurfaceVariant)
+        Form {
+            Section {
+                Toggle(isOn: Binding(get: { feedback.enabled }, set: feedback.toggle)) {
+                    Label("操作触感", systemImage: "waveform")
                 }
-                SectionLabelView(text: "试触")
-                MenuRowView(icon: AppIcon.vibration, text: "渐强展开", enabled: feedback.enabled) { feedback.expand(true) }
-                MenuRowView(icon: AppIcon.vibration, text: "渐弱收起", enabled: feedback.enabled) { feedback.expand(false) }
-                MenuRowView(icon: AppIcon.vibration, text: "完成", enabled: feedback.enabled) { feedback.confirm() }
-                MenuRowView(icon: AppIcon.vibration, text: "出错", enabled: feedback.enabled) { feedback.reject() }
             }
-            .padding(22)
+            if feedback.canShape {
+                Section("自定义触感") {
+                    slider("力度", value: feedback.strength, range: 0.15...1) { feedback.tune(level: $0) }
+                    slider("时长", value: feedback.duration, range: 30...150, milliseconds: true) {
+                        feedback.tune(millis: $0)
+                    }
+                    slider("锐度", value: feedback.sharpness, range: 0...1) { feedback.tune(sharp: $0) }
+                    Button("恢复默认值") {
+                        feedback.tune(level: 0.65, millis: 60, sharp: 0.5)
+                        feedback.confirm()
+                    }
+                }
+                .disabled(!feedback.enabled)
+            }
+            Section {
+                sample("展开", "chevron.down") { feedback.expand(true) }
+                sample("收起", "chevron.up") { feedback.expand(false) }
+                sample("消息发送", "arrow.up.circle", feedback.sent)
+                sample("操作完成", "checkmark.circle", feedback.confirm)
+                sample("操作失败", "exclamationmark.circle", feedback.reject)
+            } header: { Text("试触") } footer: {
+                if !feedback.canShape { Text("此设备使用系统支持的触感反馈。") }
+            }
+            .disabled(!feedback.enabled)
+        }
+        .navigationTitle("触感反馈")
+        .task(id: preview) {
+            guard !preview.isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(450))
+            if !Task.isCancelled { preview = "" }
         }
     }
-}
 
-/// 滑条：参照 Android 自定义轨道（高 32 圆角填充），无 thumb
-struct TuningView: View {
-    @Environment(\.palette) private var c
-    let label: String
-    let value: Float
-    let range: ClosedRange<Float>
-    let enabled: Bool
-    let format: (Float) -> String
-    let save: (Float) -> Void
-
-    @State private var pending: Float = 0
-    @State private var dragging = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+    private func sample(_ name: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
+        Button {
+            preview = name
+            action()
+        } label: {
             HStack {
-                Text(label).font(AppType.bodyMedium).foregroundStyle(c.onSurface)
+                Label(name, systemImage: icon)
                 Spacer()
-                Text(format(pending)).font(AppType.bodyMedium).foregroundStyle(c.primary)
+                Image(systemName: "waveform")
+                    .foregroundStyle(preview == name ? Color.accentColor : .secondary)
+                    .symbolEffect(.bounce, options: .nonRepeating, value: !reduceMotion && preview == name)
+                    .accessibilityHidden(true)
             }
-            GeometryReader { geo in
-                let width = geo.size.width
-                let fraction = range.upperBound > range.lowerBound
-                    ? CGFloat((min(max(pending, range.lowerBound), range.upperBound) - range.lowerBound) / (range.upperBound - range.lowerBound))
-                    : 0
-                ZStack(alignment: .leading) {
-                    Capsule().fill(c.surfaceContainer).frame(height: 32)
-                    Capsule()
-                        .fill(enabled ? c.primary : c.outlineVariant)
-                        .frame(width: max(0, width * (dragging ? fraction : fraction)), height: 32)
-                }
-                .frame(height: 32)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { gesture in
-                            guard enabled else { return }
-                            dragging = true
-                            let f = min(max(gesture.location.x / width, 0), 1)
-                            pending = range.lowerBound + Float(f) * (range.upperBound - range.lowerBound)
-                        }
-                        .onEnded { _ in
-                            guard enabled else { return }
-                            dragging = false
-                            save(pending)
-                        }
-                )
+        }
+    }
+
+    private func slider(_ label: String, value: Float, range: ClosedRange<Float>,
+                        milliseconds: Bool = false, update: @escaping (Float) -> Void) -> some View {
+        let number = milliseconds ? "\(Int(value.rounded())) ms" : "\(Int((value * 100).rounded()))%"
+        return VStack(spacing: 4) {
+            LabeledContent(label) { Text(number).monospacedDigit() }.accessibilityHidden(true)
+            Slider(value: Binding(get: { value }, set: update), in: range, step: milliseconds ? 5 : 0.05) {
+                Text(label)
+            } onEditingChanged: { editing in
+                if !editing { feedback.sent() }
             }
-            .frame(height: 32)
+            .accessibilityValue(number)
         }
-        .onAppear { pending = value }
-        .onChange(of: value) { _, newValue in
-            if !dragging { pending = newValue }
-        }
+        .padding(.vertical, 4)
     }
 }

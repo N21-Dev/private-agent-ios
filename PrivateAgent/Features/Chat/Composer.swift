@@ -1,258 +1,179 @@
 import SwiftUI
 
-// MARK: - 输入区（对照 Composer）
-
 struct Composer: View {
-    @Environment(\.palette) private var c
     @ObservedObject var vm: AgentStore
-    let compact: Bool
-    let oneLine: Bool
-    let showInlineTools: Bool
     let focusToken: Int
     let models: () -> Void
-
-    @State private var locating = false
     @StateObject private var voice = VoiceController()
-    @Environment(\.scenePhase) private var scenePhase
-    @FocusState private var inputFocused: Bool
+    @State private var locating = false
+    @FocusState private var focused: Bool
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.verticalSizeClass) private var vertical
+    @Environment(\.dynamicTypeSize) private var type
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var attached: MessageLocation? { vm.location }
-
-    private var available: Bool {
-        vm.canEdit && !voice.active && (!vm.draft.isBlank || attached != nil)
-    }
+    private var hasContent: Bool { !vm.draft.isBlank || vm.location != nil }
+    private var hint: String { vm.isPreview ? "输入消息（仅本地）" : "给私人助手发消息" }
+    private var motion: Animation? { reduceMotion ? nil : .snappy(duration: 0.23) }
 
     var body: some View {
-        VStack(spacing: 0) {
+        HStack(alignment: .bottom, spacing: 10) {
+            if !voice.active { addMenu }
             VStack(spacing: 0) {
-                if let attached, !compact {
-                    HStack(spacing: 0) {
-                        Image(systemName: AppIcon.locationOn)
-                            .font(.system(size: 16))
-                            .foregroundStyle(c.primary)
-                            .frame(width: 20, height: 20)
-                        Text("大致位置 · \(attached.coordinates)")
-                            .font(AppType.bodySmall)
-                            .foregroundStyle(c.primary)
-                            .padding(.horizontal, 8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        ToolButton(icon: AppIcon.close, label: "移除位置", size: 16) {
-                            vm.location = nil
-                            vm.feedback.select()
+                if voice.active {
+                    recording
+                } else {
+                    if !vm.quote.isEmpty {
+                        attachment("quote.opening", vm.quote, "取消引用") { vm.quote = "" }
+                    }
+                    if let fix = vm.location {
+                        attachment("location.fill", fix.coordinates, "移除位置") { vm.location = nil }
+                    }
+                    HStack(alignment: .bottom, spacing: 0) {
+                        TextField("消息输入框", text: $vm.draft,
+                                  prompt: Text(hint).foregroundColor(.secondary), axis: .vertical)
+                            .font(.body)
+                            .textFieldStyle(.plain)
+                            .lineLimit(1...(vertical == .compact ? 2 : (type.isAccessibilitySize ? 3 : 5)))
+                            .focused($focused)
+                            .accessibilityLabel("消息输入框")
+                            .padding(.leading, 16).padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        if hasContent {
+                            Button(action: vm.send) {
+                                Image(systemName: "arrow.up")
+                                    .font(.system(size: 18, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 34, height: 34)
+                                    .background(Color(uiColor: .systemBlue), in: Circle())
+                                    .frame(width: 44, height: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressFeedback())
+                            .disabled(!vm.canEdit)
+                            .opacity(vm.canEdit ? 1 : 0.4)
+                            .accessibilityLabel(vm.location == nil ? "发送消息" : "发送含位置的消息")
+                            .transition(reduceMotion ? .opacity : .scale(scale: 0.72).combined(with: .opacity))
+                        } else {
+                            ToolButton(icon: "mic", label: "语音输入", enabled: vm.canEdit, tint: .secondary) {
+                                focused = false
+                                voice.start()
+                            }
+                            .transition(.opacity)
                         }
-                    }
-                    .padding(.leading, 12)
-                }
-                if !vm.quote.isEmpty && !compact {
-                    HStack(spacing: 0) {
-                        Image(systemName: AppIcon.formatQuote)
-                            .font(.system(size: 14))
-                            .foregroundStyle(c.primary)
-                            .frame(width: 18, height: 18)
-                        Text(vm.quote)
-                            .font(AppType.bodySmall)
-                            .foregroundStyle(c.onSurfaceVariant)
-                            .lineLimit(1)
-                            .padding(.horizontal, 8)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        ToolButton(icon: AppIcon.close, label: "取消引用", size: 16) { vm.quote = "" }
-                    }
-                    .padding(.leading, 12)
-                }
-                HStack(spacing: 0) {
-                    if compact && attached != nil {
-                        ToolButton(icon: AppIcon.wrongLocation, label: "移除位置", tint: c.primary) {
-                            vm.location = nil
-                            vm.feedback.select()
-                        }
-                    } else if compact && !voice.active {
-                        toolsMenu
-                    }
-                    if compact && !vm.quote.isEmpty {
-                        ToolButton(icon: AppIcon.close, label: "取消引用", size: 16) { vm.quote = "" }
-                    }
-                    if voice.active {
-                        ElapsedTicker(start: voice.started) { seconds in
-                            Text(voice.finishing ? "正在转写" : "录音中 · \(seconds) 秒")
-                                .font(AppType.bodyMedium)
-                                .monospacedDigit()
-                                .foregroundStyle(c.primary)
-                                .padding(.leading, 12)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        ToolButton(icon: AppIcon.close, label: "取消语音", onClick: { voice.cancel() })
-                    } else {
-                        inputField
-                    }
-                    if compact {
-                        if showInlineTools && !voice.active {
-                            ModelPicker(vm: vm, iconOnly: true, manage: models)
-                        }
-                        if showInlineTools || voice.active {
-                            VoiceButton(voice: voice)
-                        }
-                        if !voice.active { sendButton }
-                    }
-                }
-                if !compact {
-                    HStack(spacing: 0) {
-                        toolsMenu
-                        ModelPicker(vm: vm, iconOnly: false, manage: models)
-                            .frame(maxWidth: .infinity, alignment: .center)
-                        VoiceButton(voice: voice)
-                        sendButton
                     }
                 }
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .background(c.surfaceContainerLow, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 30, style: .continuous)
-                    .stroke(inputFocused || voice.active ? c.primary.opacity(0.46) : c.outlineVariant.opacity(0.64), lineWidth: 1)
-                    .animation(.easeInOut(duration: 0.18), value: inputFocused)
-            )
-            .padding(.horizontal, 14)
-            .padding(.vertical, compact ? 2 : 8)
+            .padding(2)
+            .floatingSurface(RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .animation(motion, value: hasContent)
+            .animation(motion, value: voice.active)
+            .animation(motion, value: vm.quote.isEmpty)
+            .animation(motion, value: vm.location != nil)
         }
+        .padding(.horizontal, 14)
+        .padding(.vertical, vertical == .compact ? 3 : 8)
         .sheet(isPresented: $locating) {
             LocationDialog(vm: vm) { locating = false }
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
-        .sheet(isPresented: $voice.needsPermission) {
-            VoicePermissionPrompt(voice: voice)
-        }
-        .onChange(of: focusToken) { _, _ in
-            inputFocused = true
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { voice.cancel() }
+        .sheet(isPresented: $voice.needsPermission) { VoicePermissionPrompt(voice: voice) }
+        .onChange(of: focusToken) { _, _ in focused = true }
+        .onChange(of: phase) { _, value in
+            if value == .background { voice.cancel() }
         }
         .onAppear {
             voice.bind(vm: vm)
             #if DEBUG && targetEnvironment(simulator)
             if vm.isPreview && ProcessInfo.processInfo.arguments.contains("-focusComposer") {
-                inputFocused = true
+                focused = true
             }
             #endif
         }
         .onDisappear { voice.cancel() }
     }
 
-    private var inputField: some View {
-        let hint = vm.isPreview ? "输入消息（仅本地）" : "给私人助手发消息"
-        return TextField("消息输入框", text: $vm.draft,
-                         prompt: Text(hint).foregroundColor(c.onSurfaceVariant), axis: .vertical)
-            .textFieldStyle(.plain)
-            .font(AppType.bodyLarge)
-            .foregroundStyle(c.onSurface)
-            .lineLimit(oneLine ? 1 : (compact ? 2 : 5))
-            .tint(c.primary)
-            .focused($inputFocused)
-            .accessibilityLabel("消息输入框")
-            .padding(.horizontal, 12)
-            .padding(.vertical, oneLine ? 0 : 8)
-            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-    }
-
-    private var toolsMenu: some View {
+    private var addMenu: some View {
         Menu {
-            Button("文件查看器", systemImage: AppIcon.folderOpen) { DocumentPickerPresenter.shared.pick() }
-            Button("浏览器", systemImage: AppIcon.language) { ViewerRouter.shared.openBrowser() }
-            Button(attached == nil ? "添加大致位置" : "更新大致位置", systemImage: AppIcon.locationOn) {
+            Button("查看文件", systemImage: "folder") { DocumentPickerPresenter.shared.pick() }
+            Button("浏览器", systemImage: "safari") { ViewerRouter.shared.openBrowser() }
+            Button(vm.location == nil ? "添加大致位置" : "更新大致位置", systemImage: "location") {
+                focused = false
                 locating = true
+            }.disabled(!vm.canEdit)
+            if hasContent {
+                Button("语音输入", systemImage: "mic") {
+                    focused = false
+                    voice.start()
+                }.disabled(!vm.canEdit)
             }
-            .disabled(!vm.canEdit)
-            if compact && !showInlineTools {
-                Button("语音输入", systemImage: AppIcon.micNone) { voice.start() }
-                Button("模型管理", systemImage: AppIcon.layers, action: models)
+            Menu("切换模型", systemImage: "square.stack.3d.up") {
+                ModelOptions(vm: vm, manage: models)
             }
-            Divider()
-            Button("创建分支", systemImage: AppIcon.callSplit) { vm.forkSession() }
-                .disabled(!vm.canEdit)
         } label: {
-            Image(systemName: AppIcon.add)
-                .font(.system(size: 24))
-                .foregroundStyle(c.onSurface)
+            Image(systemName: "plus")
+                .font(.system(size: 21, weight: .medium))
+                .foregroundStyle(.primary)
                 .frame(width: 48, height: 48)
-                .contentShape(Rectangle())
+                .floatingSurface(Circle())
         }
-        .disabled(voice.active)
         .accessibilityLabel("更多操作")
     }
 
-    private var sendButton: some View {
-        Button {
-            vm.send()
-        } label: {
-            Image(systemName: AppIcon.arrowUpward)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(available ? c.onPrimary : c.onSurfaceVariant)
-                .frame(width: 40, height: 40)
-                .background(available ? c.primary : c.surfaceContainerHighest, in: Circle())
-                .scaleEffect(available ? 1.0 : 0.92)
-                .animation(AppMotion.send, value: available)
-                .frame(width: 48, height: 48)
-                .contentShape(Rectangle())
+    private func attachment(_ icon: String, _ text: String, _ label: String,
+                            remove: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).foregroundStyle(.tint)
+            Text(text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            ToolButton(icon: "xmark.circle.fill", label: label, tint: .secondary) {
+                vm.feedback.select()
+                remove()
+            }
         }
-        .buttonStyle(.plain)
-        .disabled(!available)
-        .accessibilityLabel(attached == nil ? "发送消息" : "发送含位置的消息")
+        .font(.subheadline)
+        .padding(.leading, 16)
+        .overlay(alignment: .bottom) { Divider().padding(.horizontal, 14) }
+    }
+
+    private var recording: some View {
+        HStack(spacing: 6) {
+            ToolButton(icon: "xmark", label: "取消语音", onClick: voice.cancel)
+            Image(systemName: "waveform").foregroundStyle(.red)
+                .symbolEffect(.variableColor.iterative, isActive: !voice.finishing && !reduceMotion)
+                .accessibilityHidden(true)
+            ElapsedTicker(start: voice.started) { seconds in
+                Text(voice.finishing ? "正在转写" : "录音中  \(seconds) 秒")
+                    .monospacedDigit().font(.callout).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if voice.finishing {
+                ProgressView().frame(width: 44, height: 44)
+            } else {
+                ToolButton(icon: "stop.circle.fill", label: "结束并转写", size: 28,
+                           tint: .red, onClick: voice.finish)
+            }
+        }
     }
 }
 
-// MARK: - 模型选择器
-
-struct ModelPicker: View {
-    @Environment(\.palette) private var c
+struct ModelOptions: View {
     @ObservedObject var vm: AgentStore
-    let iconOnly: Bool
     let manage: () -> Void
-
-    private var name: String {
-        let value = vm.selectedSession?.model ?? ""
-        return value.isBlank ? "默认模型" : value
-    }
-
     var body: some View {
-        Menu {
-            ForEach(vm.modelIds, id: \.self) { model in
-                Button {
-                    if model != vm.selectedSession?.model {
-                        vm.feedback.select()
-                        vm.changeModel(model)
-                    }
-                } label: {
-                    if model == vm.selectedSession?.model {
-                        Label(vm.modelLabel(model), systemImage: AppIcon.check)
-                    } else {
-                        Text(vm.modelLabel(model))
-                    }
+        Section("模型") {
+            Picker("当前模型", selection: Binding(get: { vm.selectedSession?.model ?? "" }, set: { model in
+                guard model != vm.selectedSession?.model else { return }
+                vm.feedback.select()
+                vm.changeModel(model)
+            })) {
+                ForEach(vm.modelIds, id: \.self) { id in
+                    Text(vm.modelLabel(id)).tag(id)
                 }
             }
-            Divider()
-            Button("模型管理", systemImage: AppIcon.tune, action: manage)
-        } label: {
-            if iconOnly {
-                Image(systemName: AppIcon.layers)
-                    .font(.system(size: 20))
-                    .foregroundStyle(c.primary)
-                    .frame(width: 48, height: 48)
-            } else {
-                HStack(spacing: 6) {
-                    Image(systemName: AppIcon.layers).font(.system(size: 15)).foregroundStyle(c.primary)
-                    Text(vm.modelLabel(name))
-                        .font(AppType.labelMedium)
-                        .foregroundStyle(c.onSurface)
-                        .lineLimit(1)
-                    Image(systemName: AppIcon.expandMore).font(.system(size: 13)).foregroundStyle(c.onSurface)
-                }
-                .padding(.horizontal, 8)
-                .frame(minHeight: 48)
-                .contentShape(Rectangle())
-            }
+            .pickerStyle(.inline)
+            .disabled(!vm.canEdit || vm.selectedSession == nil)
+            Button("模型与预设", systemImage: "slider.horizontal.3", action: manage)
         }
-        .disabled(!vm.canEdit)
-        .accessibilityLabel("切换模型")
-        .accessibilityValue(vm.modelLabel(name))
     }
 }

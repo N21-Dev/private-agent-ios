@@ -2,34 +2,32 @@ import SwiftUI
 import UserNotifications
 import UIKit
 
-// 对照 Android AlertsPage
 struct AlertsPage: View {
-    @Environment(\.palette) private var c
     @ObservedObject var vm: AgentStore
 
     @State private var checked = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                ToggleRowView(icon: AppIcon.notificationsNone, label: "回复通知", checked: checked) { value in
+        Form {
+            Section {
+                Toggle(isOn: Binding(get: { checked }, set: { value in
                     Task { await update(value) }
-                }
-                Text("仅提醒最近打开的会话，通知不展示正文。后台由系统定期同步，可能延迟。")
-                    .font(AppType.bodySmall)
-                    .foregroundStyle(c.onSurfaceVariant)
-                    .padding(10)
+                })) { Label("回复通知", systemImage: "bell") }
                 if checked {
-                    MenuRowView(icon: AppIcon.send, text: "发送测试通知") { vm.alerts.show(test: true) }
+                    Button("发送测试通知", systemImage: "paperplane") { vm.alerts.show(test: true) }
                 }
-                MenuRowView(icon: AppIcon.settings, text: "系统通知设置") {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
+            } footer: {
+                Text("仅提醒最近打开的会话，不显示正文。后台同步由系统安排，通知可能延迟。")
+            }
+            Section {
+                Button("系统通知设置", systemImage: "gearshape") {
+                    if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
                         UIApplication.shared.open(url)
                     }
                 }
             }
-            .padding(20)
         }
+        .navigationTitle("消息通知")
         .task { await refreshPermission() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             Task { await refreshPermission() }

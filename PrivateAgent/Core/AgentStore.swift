@@ -213,7 +213,7 @@ final class AgentStore: ObservableObject {
                 do {
                     try await self.loadRemote()
                     if !Task.isCancelled, id == self.selectedId, self.messages.hasNewReply(before: before) {
-                        self.feedback.select()
+                        self.feedback.confirm()
                     }
                 } catch {
                     guard !Task.isCancelled, !(error is CancellationError) else { return }
@@ -341,7 +341,7 @@ final class AgentStore: ObservableObject {
                 renameSession(title.isEmpty ? "位置分享" : title)
             }
             messages.append(AgentMessage(id: UUID().uuidString, role: "user", content: clean))
-            feedback.confirm()
+            feedback.sent()
             notice = "本地预览：消息没有发送给 Agent"
             return
         }
@@ -362,7 +362,7 @@ final class AgentStore: ObservableObject {
             try await self.api!.send(sessionId: session.id, text: clean, clientMessageId: clientId,
                                      preset: self.presets.entries[session.model])
             self.pendingMessage = nil
-            self.feedback.confirm()
+            self.feedback.sent()
             do {
                 try await self.loadRemote()
             } catch {

@@ -1,3 +1,4 @@
+import CoreHaptics
 import XCTest
 @testable import PrivateAgent
 
@@ -47,6 +48,17 @@ final class ClientFeaturesTests: XCTestCase {
             XCTAssertTrue(values.allSatisfy { $0 >= 0 && $0 <= 128 })
             XCTAssertEqual(0, values.last)
             XCTAssertGreaterThan(values.max() ?? 0, 0)
+        }
+    }
+
+    func testHapticsHaveDifferentEnvelopesAndRespectDuration() throws {
+        let curves = Pulse.allCases.filter { $0 != .tick }
+        XCTAssertEqual(Set(curves.map { $0.amplitudes(strength: 1) }).count, curves.count)
+        for pulse in curves {
+            for length: Float in [30, 60, 150] {
+                let pattern = try pulse.pattern(strength: 0.65, duration: length, sharpness: 0.5)
+                XCTAssertEqual(pattern.duration, Double(length) / 1000, accuracy: 0.001)
+            }
         }
     }
 

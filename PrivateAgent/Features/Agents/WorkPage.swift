@@ -1,272 +1,240 @@
 import SwiftUI
-import UIKit
-
-// MARK: - 连接设置页（对照 ConnectionPage）
 
 struct ConnectionPage: View {
-    @Environment(\.palette) private var c
     @ObservedObject var vm: AgentStore
-
-    @State private var endpoint = ""
+    @State private var address = ""
     @State private var token = ""
     @State private var visible = false
     @State private var confirm = false
     @State private var validate = false
-    @FocusState private var urlFocused: Bool
-    @FocusState private var tokenFocused: Bool
+    @FocusState private var focus: Field?
+    private enum Field { case address, token }
 
-    private var url: String? { try? Endpoint.normalize(endpoint) }
+    private var url: String? { try? Endpoint.normalize(address) }
     private var saved: Bool { url == vm.config.url && !vm.config.token.isEmpty }
-    private var deviceToken: String { token.isBlank ? (saved ? vm.config.token : "") : token }
+    private var deviceToken: String { token.isBlank && saved ? vm.config.token : token }
+    private var prompt: String { saved ? "已保存在钥匙串" : "设备访问令牌" }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                Spacer().frame(height: 16)
-                Mark(64)
-                Text("NAS 私人助手")
-                    .font(AppType.headlineSmall)
-                    .foregroundStyle(c.onSurface)
-                    .padding(.top, 12)
-                Text(vm.connectionLabel)
-                    .font(AppType.bodyMedium)
-                    .foregroundStyle(vm.connected ? c.secondary : c.onSurfaceVariant)
-                    .padding(.top, 4)
-                Spacer().frame(height: 32)
-                LabeledField(
-                    label: "服务地址", text: $endpoint, placeholder: "https://agent.example.com",
-                    enabled: !vm.working, isError: validate && url == nil,
-                    supporting: validate && url == nil ? "请输入有效的 HTTPS 根地址" : "",
-                    keyboard: .URL,
-                    leading: { Image(systemName: AppIcon.dns).foregroundStyle(c.onSurfaceVariant) },
-                    trailing: { EmptyView() }
-                )
-                .focused($urlFocused)
-                .padding(.bottom, 12)
-                LabeledField(
-                    label: saved && token.isBlank ? "设备令牌已保存" : "设备访问令牌",
-                    text: $token, enabled: !vm.working,
-                    isError: validate && deviceToken.isBlank,
-                    supporting: validate && deviceToken.isBlank ? "请输入此设备的访问令牌" : "",
-                    secure: !visible, keyboard: .default,
-                    leading: { Image(systemName: AppIcon.key).foregroundStyle(c.onSurfaceVariant) },
-                    trailing: {
-                        if !token.isEmpty {
-                            ToolButton(icon: visible ? AppIcon.visibilityOff : AppIcon.visibility,
-                                       label: visible ? "隐藏令牌" : "显示令牌", size: 18) { visible.toggle() }
-                        }
-                    }
-                )
-                .focused($tokenFocused)
-                PrimaryButton(title: vm.working ? "连接中" : (vm.connected ? "重新连接" : "连接 NAS"),
-                              enabled: !vm.working) {
-                    validate = true
-                    if url == nil || deviceToken.isBlank { vm.feedback.reject() }
-                    if url == nil {
-                        urlFocused = true
-                    } else if deviceToken.isBlank {
-                        tokenFocused = true
-                    } else {
-                        hideKeyboard()
-                        visible = false
-                        vm.connect(url: endpoint, token: deviceToken)
-                    }
+        Form {
+            Section {
+                LabeledContent {
+                    Text(vm.connectionLabel)
+                } label: {
+                    Label("私人助手", systemImage: "server.rack")
                 }
-                .padding(.top, 8)
-                if !vm.isPreview {
-                    TextActionButton(title: "清除连接信息", color: c.error, enabled: !vm.working) { confirm = true }
-                }
-                HStack(alignment: .top, spacing: 8) {
-                    Image(systemName: AppIcon.lock)
-                        .font(.system(size: 14))
-                        .foregroundStyle(c.onSurfaceVariant)
-                    Text("使用 NAS 签发的设备令牌，勿填 Telegram Bot Token。令牌加密保存在本机。")
-                        .font(AppType.bodySmall)
-                        .foregroundStyle(c.onSurfaceVariant)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.top, 16)
             }
-            .padding(24)
-            .frame(maxWidth: 560)
-            .frame(maxWidth: .infinity)
+            Section {
+                TextField("https://agent.example.com", text: $address)
+                    .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .focused($focus, equals: .address)
+                    .accessibilityLabel("服务地址").submitLabel(.next)
+                    .onSubmit { focus = .token }
+                if validate && url == nil {
+                    Text("请输入有效的 HTTPS 根地址").font(.footnote).foregroundStyle(.red)
+                }
+            } header: { Text("服务地址") }
+            Section {
+                HStack {
+                    Group {
+                        if visible { TextField(prompt, text: $token) }
+                        else { SecureField(prompt, text: $token) }
+                    }
+                    .focused($focus, equals: .token)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    .accessibilityLabel("设备访问令牌")
+                    .submitLabel(.go).onSubmit(connect)
+                    if !token.isEmpty {
+                        ToolButton(icon: visible ? "eye.slash" : "eye", label: visible ? "隐藏令牌" : "显示令牌",
+                                   tint: .secondary) { visible.toggle() }
+                    }
+                }
+                if validate && deviceToken.isBlank {
+                    Text("请输入本设备的访问令牌").font(.footnote).foregroundStyle(.red)
+                }
+            } header: {
+                Text("设备令牌")
+            } footer: {
+                Text("仅使用 NAS 分配给这台设备的令牌。连接成功后保存在本机钥匙串。")
+            }
+            Section {
+                Button(action: connect) {
+                    HStack {
+                        if vm.working { ProgressView() }
+                        Text(vm.working ? "连接中" : (vm.connected ? "重新连接" : "连接 NAS"))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 32)
+                }
+            }
+            if !vm.isPreview {
+                Section {
+                    Button("清除连接信息", role: .destructive) { confirm = true }
+                        .confirmationDialog("清除连接信息？", isPresented: $confirm, titleVisibility: .visible) {
+                            Button("清除", role: .destructive) { vm.disconnect() }
+                            Button("取消", role: .cancel) {}
+                        } message: {
+                            Text("将清除本机地址、令牌和草稿。NAS 上的会话会保留。")
+                        }
+                }
+            }
         }
-        .onAppear {
-            endpoint = vm.config.url
-            token = ""
-        }
+        .disabled(vm.working)
+        .scrollDismissesKeyboard(.interactively)
+        .navigationTitle("连接设置")
+        .onAppear { address = vm.config.url }
         .onChange(of: vm.config) { _, config in
-            endpoint = config.url
+            address = config.url
             token = ""
             visible = false
             validate = false
         }
-        .onChange(of: vm.working) { _, working in
-            if !working && vm.connected && saved && token == vm.config.token {
-                token = ""
-                visible = false
-            }
+        .onChange(of: vm.working) { _, busy in
+            if !busy && vm.connected && saved && token == vm.config.token { token = "" }
         }
-        .overlay {
-            if confirm {
-                ConfirmDialog(title: "清除连接信息？", text: "本机保存的地址、令牌和草稿会被清除。NAS 上的会话会保留。",
-                              action: "清除", dismiss: { confirm = false }) {
-                    validate = false
-                    confirm = false
-                    vm.disconnect()
-                }
-            }
-        }
+    }
+
+    private func connect() {
+        validate = true
+        guard url != nil else { focus = .address; vm.feedback.reject(); return }
+        guard !deviceToken.isBlank else { focus = .token; vm.feedback.reject(); return }
+        focus = nil
+        visible = false
+        vm.connect(url: address, token: deviceToken)
     }
 }
 
-func hideKeyboard() {
-    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+private struct EditableModel: Identifiable {
+    let id: String
 }
-
-// MARK: - 模型管理页（对照 Models.kt）
 
 struct ModelsPage: View {
-    @Environment(\.palette) private var c
     @ObservedObject var vm: AgentStore
-    @State private var editing: String? = nil
+    @ObservedObject private var presets: PresetsStore
+    @State private var editing: EditableModel?
 
-    private var current: String? { vm.selectedSession?.model }
+    init(vm: AgentStore) {
+        self.vm = vm
+        self.presets = vm.presets
+    }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                MenuRowView(icon: AppIcon.addCircleOutline, text: "添加模型") { editing = "" }
-                SectionLabelView(text: vm.isPreview ? "本地预览" : "当前 NAS")
+        List {
+            Section {
                 ForEach(vm.modelIds, id: \.self) { id in
-                    let preset = vm.presets.entries[id]
-                    HStack(spacing: 0) {
-                        Button {
-                            if vm.canEdit && current != nil && id != current {
-                                vm.feedback.select()
-                                vm.changeModel(id)
-                            }
-                        } label: {
-                            VStack(alignment: .leading, spacing: 0) {
-                                Text(vm.modelLabel(id))
-                                    .font(AppType.titleMedium)
-                                    .foregroundStyle(c.onSurface)
-                                Text(caption(id: id, preset: preset))
-                                    .font(AppType.bodySmall)
-                                    .foregroundStyle(c.onSurfaceVariant)
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .frame(minHeight: 56)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!(vm.canEdit && current != nil))
-                        if id == current {
-                            Image(systemName: AppIcon.check)
-                                .font(.system(size: 16))
-                                .foregroundStyle(c.primary)
-                                .accessibilityLabel("当前模型")
-                        }
-                        ToolButton(icon: AppIcon.tune, label: "配置 \(id)", size: 20) { editing = id }
-                    }
-                    .padding(.vertical, 6)
+                    modelRow(id)
                 }
-                Text("模型 ID 由 NAS 提供。名称和偏好保存在本机，生成参数随消息发送。")
-                    .font(AppType.bodySmall)
-                    .foregroundStyle(c.onSurfaceVariant)
-                    .padding(.top, 16)
+                Button("添加模型预设", systemImage: "plus") { editing = EditableModel(id: "") }
+            } header: {
+                Text(vm.isPreview ? "本地预览" : "当前 NAS")
+            } footer: {
+                Text("预设只保存在本机。实际可用的模型由 NAS 提供。")
             }
-            .padding(20)
         }
-        .overlay {
-            if let id = editing {
-                ModelEditor(vm: vm, initial: id) { editing = nil }
-            }
+        .navigationTitle("模型与预设")
+        .sheet(item: $editing) { item in
+            NavigationStack { ModelEditor(vm: vm, initial: item.id) }
         }
     }
 
-    private func caption(id: String, preset: ModelPreset?) -> String {
-        var parts: [String] = []
-        if id != vm.modelLabel(id) { parts.append(id) }
-        parts.append(vm.models.contains(id) ? "可用模型" : "本机配置")
-        if id == vm.presets.defaultId { parts.append("新会话默认") }
-        if let temp = preset?.temperature { parts.append("温度 \(formatNumber(temp))") }
-        if let tokens = preset?.maxTokens { parts.append("\(tokens) tokens") }
-        return parts.joined(separator: " · ")
+    private func modelRow(_ id: String) -> some View {
+        let current = vm.selectedSession?.model == id
+        let label = vm.modelLabel(id)
+        return HStack {
+            Button {
+                guard !current else { return }
+                vm.feedback.select()
+                vm.changeModel(id)
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(label)
+                        if label != id { Text(id).font(.caption).foregroundStyle(.secondary) }
+                        if presets.defaultId == id {
+                            Label("新会话默认", systemImage: "star.fill").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    if current { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!vm.canEdit || vm.selectedSession == nil)
+            .accessibilityAddTraits(current ? .isSelected : [])
+            ToolButton(icon: "info.circle", label: "配置 \(label)", tint: .accentColor) {
+                editing = EditableModel(id: id)
+            }
+        }
     }
-}
-
-private func formatNumber(_ value: Double) -> String {
-    if value == value.rounded() { return String(Int(value)) }
-    return String(value)
 }
 
 private struct ModelEditor: View {
-    @Environment(\.palette) private var c
+    @Environment(\.dismiss) private var dismiss
     @ObservedObject var vm: AgentStore
     let initial: String
-    let dismiss: () -> Void
-
     @State private var id = ""
     @State private var label = ""
     @State private var temp = ""
     @State private var tokens = ""
     @State private var makeDefault = false
+    @State private var removing = false
 
     private var preset: ModelPreset? { vm.presets.entries[initial] }
-    private var duplicate: Bool { initial.isEmpty && vm.modelIds.contains(id.trimmingCharacters(in: .whitespaces)) }
+    private var cleanID: String { id.trimmingCharacters(in: .whitespaces) }
+    private var duplicate: Bool { initial.isEmpty && vm.modelIds.contains(cleanID) }
+    private var temperature: String { temp.replacingOccurrences(of: ",", with: ".") }
+    private var valid: Bool { validModel(cleanID, temperature: temperature, tokens: tokens) }
 
     var body: some View {
-        DialogShell(onDismiss: dismiss) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(initial.isEmpty ? "添加模型" : "模型配置")
-                    .font(AppType.titleLarge)
-                    .foregroundStyle(c.onSurface)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                        LabeledField(label: duplicate ? "模型已存在" : "模型 ID", text: Binding(
-                            get: { id }, set: { id = String($0.prefix(160)) }
-                        ), enabled: initial.isEmpty, isError: duplicate)
-                        LabeledField(label: "显示名称", text: Binding(
-                            get: { label }, set: { label = String($0.prefix(40)) }
-                        ))
-                        LabeledField(label: "温度 0 至 2", text: Binding(
-                            get: { temp }, set: { temp = String($0.prefix(8)) }
-                        ), keyboard: .decimalPad)
-                        LabeledField(label: "最大输出 tokens", text: Binding(
-                            get: { tokens }, set: { tokens = String($0.prefix(7)) }
-                        ), keyboard: .numberPad)
-                        ToggleRowView(icon: AppIcon.starOutline, label: "新会话默认", checked: makeDefault) { makeDefault = $0 }
-                        if let preset {
-                            TextActionButton(title: "移除本机配置", color: c.error) {
-                                vm.presets.save(preset, makeDefault: false, remove: true)
-                                dismiss()
-                            }
+        Form {
+            Section("模型") {
+                TextField("模型 ID", text: $id)
+                    .autocorrectionDisabled().textInputAutocapitalization(.never).disabled(!initial.isEmpty)
+                if duplicate { Text("模型已存在").foregroundStyle(.red).font(.footnote) }
+                TextField("显示名称", text: $label)
+            }
+            Section {
+                LabeledContent("温度") {
+                    TextField("默认", text: $temp).keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing).accessibilityLabel("温度")
+                }
+                LabeledContent("最大输出") {
+                    TextField("默认", text: $tokens).keyboardType(.numberPad)
+                        .multilineTextAlignment(.trailing).accessibilityLabel("最大输出 tokens")
+                }
+            } header: { Text("生成参数") } footer: {
+                Text("温度 0–2，最大输出 1–1,048,576 tokens。留空使用模型默认值。")
+            }
+            Toggle("作为新会话默认模型", isOn: $makeDefault)
+            if let preset {
+                Button("移除本机预设", role: .destructive) { removing = true }
+                    .confirmationDialog("移除本机预设？", isPresented: $removing, titleVisibility: .visible) {
+                        Button("移除", role: .destructive) {
+                            vm.presets.save(preset, makeDefault: false, remove: true)
+                            dismiss()
                         }
                     }
-                }
-                .frame(maxHeight: 380)
-                HStack {
-                    Spacer()
-                    TextActionButton(title: "取消", color: c.onSurfaceVariant, action: dismiss)
-                    TextActionButton(title: "保存", enabled: !duplicate && validModel(id.trimmingCharacters(in: .whitespaces), temperature: temp, tokens: tokens)) {
-                        let cleanId = id.trimmingCharacters(in: .whitespaces)
-                        vm.presets.save(ModelPreset(
-                            id: cleanId,
-                            label: label.trimmingCharacters(in: .whitespaces),
-                            temperature: Double(temp),
-                            maxTokens: Int(tokens)
-                        ), makeDefault: makeDefault)
-                        vm.feedback.confirm()
-                        dismiss()
-                    }
-                }
+            }
+        }
+        .navigationTitle(initial.isEmpty ? "添加模型预设" : "模型配置")
+        .navigationBarTitleDisplayMode(.inline)
+        .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("保存") {
+                    let model = ModelPreset(id: cleanID, label: label.trimmingCharacters(in: .whitespaces),
+                                            temperature: Double(temperature), maxTokens: Int(tokens))
+                    vm.presets.save(model, makeDefault: makeDefault)
+                    vm.feedback.confirm()
+                    dismiss()
+                }.disabled(duplicate || !valid || label.count > 40)
             }
         }
         .onAppear {
             id = initial
             label = preset?.label ?? ""
-            temp = preset?.temperature.map { formatNumber($0) } ?? ""
+            temp = preset?.temperature.map { String($0) } ?? ""
             tokens = preset?.maxTokens.map(String.init) ?? ""
             makeDefault = vm.presets.defaultId == initial
         }

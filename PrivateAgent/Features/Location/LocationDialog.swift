@@ -32,6 +32,7 @@ private final class LocationFixer: NSObject, ObservableObject, CLLocationManager
     }
 
     func start() async {
+        guard step != .searching else { return }
         switch manager.authorizationStatus {
         case .authorizedAlways, .authorizedWhenInUse:
             guard CLLocationManager.locationServicesEnabled() else {
@@ -112,74 +113,58 @@ private final class LocationFixer: NSObject, ObservableObject, CLLocationManager
 }
 
 struct LocationDialog: View {
-    @Environment(\.palette) private var c
     @ObservedObject var vm: AgentStore
     @StateObject private var fixer = LocationFixer()
     let dismiss: () -> Void
 
     var body: some View {
-        DialogShell(onDismiss: dismiss) {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(spacing: 8) {
-                    Image(systemName: AppIcon.locationOn)
-                        .font(.system(size: 24))
-                        .foregroundStyle(c.primary)
-                    Text("本次大致位置").font(AppType.titleLarge).foregroundStyle(c.onSurface)
-                }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if fixer.step == .searching {
-                            ProgressView().progressViewStyle(.linear).frame(maxWidth: .infinity)
-                        }
-                        if fixer.step == .ready, let result = fixer.result {
-                            Text(result.coordinates)
-                                .font(AppType.titleLarge)
-                                .foregroundStyle(c.primary)
-                        }
-                        Text(message(for: fixer.step))
-                            .font(AppType.bodyMedium)
-                            .foregroundStyle(c.onSurfaceVariant)
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    if fixer.step == .searching {
+                        ProgressView().controlSize(.large)
+                    } else {
+                        Image(systemName: "location.circle.fill").font(.largeTitle)
+                            .foregroundStyle(.tint).accessibilityHidden(true)
                     }
-                }
-                .frame(maxHeight: 200)
-                HStack {
-                    Spacer()
-                    TextActionButton(title: "取消", color: c.onSurfaceVariant, action: dismiss)
-                    switch fixer.step {
-                    case .permission:
-                        TextActionButton(title: "继续") { fixer.requestPermission() }
-                    case .denied, .disabled:
-                        TextActionButton(title: "去设置") {
-                            let urlString: String
-                            if fixer.step == .disabled {
-                                urlString = UIApplication.openSettingsURLString
-                            } else {
-                                urlString = UIApplication.openSettingsURLString
-                            }
-                            dismiss()
-                            if let url = URL(string: urlString) {
-                                UIApplication.shared.open(url)
-                            }
-                        }
-                    case .failed:
-                        TextActionButton(title: "重试") {
-                            Task { await fixer.start() }
-                        }
-                    case .ready:
-                        TextActionButton(title: "添加到消息", enabled: vm.canEdit) {
-                            guard let fix = fixer.result else { return }
-                            if !fix.isFresh(monotonicNowMs()) {
-                                Task { await fixer.start() }
-                            } else {
-                                vm.location = fix
-                                vm.feedback.select()
+                    if fixer.step == .ready, let result = fixer.result {
+                        Text(result.coordinates).font(.title3.monospacedDigit()).textSelection(.enabled)
+                    }
+                    Text(message(for: fixer.step)).foregroundStyle(.secondary)
+                    Group {
+                        switch fixer.step {
+                        case .permission: Button("继续") { fixer.requestPermission() }
+                        case .denied, .disabled:
+                            Button("打开设置") {
                                 dismiss()
+                                if let url = URL(string: UIApplication.openSettingsURLString) {
+                                    UIApplication.shared.open(url)
+                                }
                             }
+                        case .failed: Button("重试") { Task { await fixer.start() } }
+                        case .ready:
+                            Button("添加到消息") {
+                                guard let fix = fixer.result else { return }
+                                if !fix.isFresh(monotonicNowMs()) {
+                                    Task { await fixer.start() }
+                                } else {
+                                    vm.location = fix
+                                    vm.feedback.select()
+                                    dismiss()
+                                }
+                            }
+                            .disabled(!vm.canEdit)
+                        case .searching: EmptyView()
                         }
-                    case .searching:
-                        EmptyView()
                     }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
                 }
+                .multilineTextAlignment(.center).padding(24).frame(maxWidth: .infinity)
+            }
+            .navigationTitle("本次大致位置")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { CloseButton(action: dismiss) }
             }
         }
         .onAppear {
@@ -190,7 +175,6 @@ struct LocationDialog: View {
                 Task { await fixer.start() }
             } else if status == .denied || status == .restricted {
                 fixer.step = .denied
-                vm.feedback.reject()
             }
         }
         .onChange(of: fixer.step) { _, step in

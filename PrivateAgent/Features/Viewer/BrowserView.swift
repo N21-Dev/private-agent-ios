@@ -1,8 +1,6 @@
 import SwiftUI
 import WebKit
 
-// 对照 Android ViewerActivity.kt：内置 WebView（仅 HTTPS、禁 file/content、禁混合内容）+ 文档查看器（QuickLook）
-
 enum WebAddress {
     static func parse(_ input: String) -> String? { Endpoint.webAddress(input) }
 }
@@ -33,7 +31,6 @@ struct BrowserOpen: Identifiable, Equatable {
 }
 
 struct BrowserScreen: View {
-    @Environment(\.palette) private var c
     let initial: String
     let close: () -> Void
 
@@ -48,43 +45,8 @@ struct BrowserScreen: View {
     @FocusState private var addressFocused: Bool
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                ToolButton(icon: AppIcon.close, label: "关闭浏览器", onClick: close)
-                ZStack(alignment: .leading) {
-                    if address.isEmpty {
-                        Text("输入网址")
-                            .font(AppType.bodyMedium)
-                            .foregroundStyle(c.onSurfaceVariant)
-                            .padding(.horizontal, 14)
-                    }
-                    TextField("", text: $address)
-                        .font(AppType.bodyMedium)
-                        .foregroundStyle(c.onSurface)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.go)
-                        .focused($addressFocused)
-                        .onSubmit(navigate)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 48)
-                        .accessibilityLabel("网址")
-                }
-                .background(c.surfaceContainer, in: Capsule())
-                .frame(maxWidth: .infinity)
-                ToolButton(icon: AppIcon.arrowForward, label: "访问网页", onClick: navigate)
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 6)
-
-            if loading {
-                ProgressView().progressViewStyle(.linear).frame(maxWidth: .infinity)
-            }
-            if !error.isBlank {
-                Text(error).font(AppType.bodyMedium).foregroundStyle(c.error).padding(12)
-            }
-            ZStack {
+        NavigationStack {
+            ZStack(alignment: .top) {
                 WebViewRepresentable(initial: initial, box: webBox,
                                      onNavigate: { url in
                                          current = url
@@ -103,34 +65,45 @@ struct BrowserScreen: View {
                                      },
                                      onDownload: { url in openDownload(url) })
                 if current.isBlank {
-                    VStack(spacing: 0) {
-                        Image(systemName: AppIcon.language)
-                            .font(.system(size: 44))
-                            .foregroundStyle(c.primary)
-                        Text("浏览器")
-                            .font(AppType.titleLarge)
-                            .foregroundStyle(c.onSurface)
-                            .padding(.top, 12)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(c.surface)
+                    ContentUnavailableView("浏览器", systemImage: "safari")
+                }
+                if loading { ProgressView().progressViewStyle(.linear) }
+                if !error.isBlank {
+                    Text(error).font(.callout).foregroundStyle(.red)
+                        .padding().frame(maxWidth: .infinity).background(.regularMaterial)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            HStack(spacing: 0) {
-                ToolButton(icon: AppIcon.arrowBack, label: "上一页", enabled: canBack) { webBox.goBack() }
-                ToolButton(icon: AppIcon.arrowForward, label: "下一页", enabled: canForward) { webBox.goForward() }
-                ToolButton(icon: AppIcon.refresh, label: "刷新网页", enabled: !current.isBlank) { webBox.reload() }
-                ToolButton(icon: AppIcon.openInNew, label: "外部浏览器", enabled: !current.isBlank) { openDownload(current) }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { CloseButton(action: close) }
+                ToolbarItem(placement: .principal) {
+                    TextField("输入 HTTPS 网址", text: $address)
+                        .font(.callout).textFieldStyle(.roundedBorder)
+                        .keyboardType(.URL).textInputAutocapitalization(.never)
+                        .autocorrectionDisabled().submitLabel(.go)
+                        .focused($addressFocused).onSubmit(navigate)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .accessibilityLabel("网址")
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button("访问网页", systemImage: "arrow.right", action: navigate).disabled(address.isBlank)
+                }
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button("上一页", systemImage: "chevron.left", action: webBox.goBack).disabled(!canBack)
+                    Spacer()
+                    Button("下一页", systemImage: "chevron.right", action: webBox.goForward).disabled(!canForward)
+                    Spacer()
+                    Button("刷新", systemImage: "arrow.clockwise", action: webBox.reload).disabled(current.isBlank)
+                    Spacer()
+                    Button("外部浏览器", systemImage: "safari") { openDownload(current) }.disabled(current.isBlank)
+                }
             }
-            .frame(maxWidth: .infinity)
         }
         .onAppear {
             if !initial.isBlank {
                 current = initial
                 address = initial
-            }
+            } else { addressFocused = true }
         }
     }
 

@@ -18,25 +18,19 @@ struct PrivateAgentApp: App {
 
     var body: some Scene {
         WindowGroup {
-            PaletteReader { palette in
-                RootView()
-                    .environment(\.palette, palette)
-                    .tint(palette.primary)
-                    .sheet(item: $router.browserRoute) { route in
-                        BrowserScreen(initial: route.url) { router.browserRoute = nil }
-                            .environment(\.palette, palette)
+            RootView()
+                .sheet(item: $router.browserRoute) { route in
+                    BrowserScreen(initial: route.url) { router.browserRoute = nil }
+                }
+                .sheet(item: $router.documentRoute) { route in
+                    DocumentViewer(url: route.url) { router.documentRoute = nil }
+                }
+                .fileImporter(isPresented: $picker.picking, allowedContentTypes: [.item]) { result in
+                    switch result {
+                    case .success(let url): router.openDocument(url)
+                    case .failure: router.showToast("无法打开所选文件")
                     }
-                    .sheet(item: $router.documentRoute) { route in
-                        DocumentViewer(url: route.url) { router.documentRoute = nil }
-                            .environment(\.palette, palette)
-                    }
-                    .fileImporter(isPresented: $picker.picking, allowedContentTypes: [.item]) { result in
-                        switch result {
-                        case .success(let url): router.openDocument(url)
-                        case .failure: router.showToast("无法打开所选文件")
-                        }
-                    }
-            }
+                }
         }
     }
 }

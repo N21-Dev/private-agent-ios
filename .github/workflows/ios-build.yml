@@ -143,7 +143,7 @@ jobs:
 
       - name: Capture sample chat on the simulator
         if: matrix.target == 'simulator'
-        timeout-minutes: 3
+        timeout-minutes: 8
         env:
           UDID: ${{ steps.sim.outputs.udid }}
         run: |
@@ -163,6 +163,15 @@ jobs:
             xcrun simctl io "$UDID" screenshot "build/previews/composer-$frame.png"
             sleep 0.25
           done
+          xcrun simctl ui "$UDID" appearance light
+          for panel in history settings connection models haptics alerts; do
+            SIMCTL_CHILD_PREVIEW_PANEL="$panel" xcrun simctl launch --terminate-running-process "$UDID" dev.xiaoyn.privateagent
+            sleep 4
+            xcrun simctl io "$UDID" screenshot "build/previews/$panel.png"
+          done
+          xcrun simctl launch --terminate-running-process "$UDID" dev.xiaoyn.privateagent -UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityXXXL
+          sleep 4
+          xcrun simctl io "$UDID" screenshot build/previews/large-text.png
 
       - name: Upload sample chat previews
         if: matrix.target == 'simulator'
