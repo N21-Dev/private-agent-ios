@@ -38,6 +38,8 @@ open PrivateAgent.xcodeproj
 2. 在 Windows PowerShell 运行 `Get-FileHash .\PrivateAgent-unsigned.ipa -Algorithm SHA256`。与构建摘要中的 **IPA SHA-256** 比对，不要拿外层 ZIP 的摘要来比。
 3. 未签名 IPA 不能直接安装。可用本机的 Sideloadly 选择自己的 iPhone 和该 IPA，使用自己的开发签名安装。签名信息只在本地处理。
 
+`device` 和 `simulator` 两项并行运行。请确认同一提交的两项检查都通过。也可在仓库根目录运行 `python scripts/verify_ipa.py <IPA路径> <构建号>`，复查包内的架构、版本、资源和后台配置。
+
 ## 真机验收
 
 | 场景 | 预期结果 |

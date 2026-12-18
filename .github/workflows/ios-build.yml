@@ -17,6 +17,10 @@ permissions:
 jobs:
   build:
     runs-on: ${{ inputs.runner || 'macos-15-intel' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [device, simulator]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -34,6 +38,7 @@ jobs:
         run: xcodegen generate
 
       - name: Pick available iPhone simulator
+        if: matrix.target == 'simulator'
         id: sim
         run: |
           set -euo pipefail
@@ -44,7 +49,8 @@ jobs:
           xcrun simctl boot "$UDID"
 
       - name: Run unit tests
-        timeout-minutes: 15
+        if: matrix.target == 'simulator'
+        timeout-minutes: 25
         run: |
           set -euo pipefail
           xcodebuild test \
@@ -59,7 +65,7 @@ jobs:
             2>&1 | tee test.log
 
       - name: Summarize simulator tests
-        if: always() && hashFiles('TestResults.xcresult/Info.plist') != ''
+        if: always() && matrix.target == 'simulator' && hashFiles('TestResults.xcresult/Info.plist') != ''
         run: |
           set -euo pipefail
           xcrun xcresulttool get test-results summary --path TestResults.xcresult > test-results.json
@@ -76,6 +82,7 @@ jobs:
           PY
 
       - name: Archive (unsigned)
+        if: matrix.target == 'device'
         run: |
           set -euo pipefail
           xcodebuild archive \
@@ -92,30 +99,20 @@ jobs:
           test -d build/PrivateAgent.xcarchive/Products/Applications/PrivateAgent.app
 
       - name: Package unsigned IPA
+        if: matrix.target == 'device'
         run: |
           set -euo pipefail
+          trap 'echo "::error::IPA packaging failed on line $LINENO: $BASH_COMMAND"' ERR
           mkdir -p build/Payload
           cp -R build/PrivateAgent.xcarchive/Products/Applications/PrivateAgent.app build/Payload/
-          cd build
-          zip -r PrivateAgent-unsigned.ipa Payload
-          unzip -tq PrivateAgent-unsigned.ipa
-          app=Payload/PrivateAgent.app
-          xcrun lipo -verify_arch arm64 "$app/PrivateAgent"
-          plist="$app/Info.plist"
-          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = dev.xiaoyn.privateagent
-          test "$(plutil -extract MinimumOSVersion raw "$plist")" = 17.0
-          test "$(plutil -extract BGTaskSchedulerPermittedIdentifiers.0 raw "$plist")" = dev.xiaoyn.privateagent.refresh
-          test "$(plutil -extract CFBundleVersion raw "$plist")" = "${{ github.run_number }}"
-          version=$(plutil -extract CFBundleShortVersionString raw "$plist")
-          digest=$(shasum -a 256 PrivateAgent-unsigned.ipa | awk '{print $1}')
-          echo "PrivateAgent $version ($GITHUB_RUN_NUMBER), arm64, iOS 17.0+" >> "$GITHUB_STEP_SUMMARY"
-          echo "IPA SHA-256: \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "::notice::PrivateAgent $version ($GITHUB_RUN_NUMBER) arm64 IPA SHA-256 $digest"
+          (cd build && zip -qry PrivateAgent-unsigned.ipa Payload)
+          python3 scripts/verify_ipa.py build/PrivateAgent-unsigned.ipa "$GITHUB_RUN_NUMBER" 2>&1 | tee package.log "$GITHUB_STEP_SUMMARY"
+          echo "::notice::$(tail -1 package.log)"
 
       - name: Report compiler and test errors
         if: failure()
         run: |
-          for log in test.log build.log; do
+          for log in test.log build.log package.log; do
             if test -f "$log"; then
               grep -Ei 'error:|Test Case .* failed|Failed to (launch|boot|install)|Testing failed|encountered an error' "$log" | sort -u | head -30 | while IFS= read -r line; do
                 printf '::error::%s\n' "$line"
@@ -127,14 +124,16 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: logs
+          name: logs-${{ matrix.target }}
           path: |
             test.log
             build.log
+            package.log
             test-results.json
           if-no-files-found: ignore
 
       - name: Upload IPA
+        if: matrix.target == 'device'
         uses: actions/upload-artifact@v4
         with:
           name: PrivateAgent-unsigned-ipa
@@ -143,6 +142,7 @@ jobs:
           retention-days: 14
 
       - name: Capture sample chat on the simulator
+        if: matrix.target == 'simulator'
         timeout-minutes: 3
         env:
           UDID: ${{ steps.sim.outputs.udid }}
@@ -159,6 +159,7 @@ jobs:
           xcrun simctl io "$UDID" screenshot build/previews/dark.png
 
       - name: Upload sample chat previews
+        if: matrix.target == 'simulator'
         uses: actions/upload-artifact@v4
         with:
           name: PrivateAgent-previews
