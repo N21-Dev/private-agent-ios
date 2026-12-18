@@ -10,9 +10,7 @@ struct Mark: View {
             let s = canvasSize.width / 100
             func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * s, y: y * s) }
             func gradient(_ colors: [Color], _ start: CGPoint, _ end: CGPoint) -> GraphicsContext.Shading {
-                .linearGradient(Gradient(colors: colors),
-                                startPoint: CGPoint(x: start.x * s, y: start.y * s),
-                                endPoint: CGPoint(x: end.x * s, y: end.y * s))
+                .linearGradient(Gradient(colors: colors), startPoint: start, endPoint: end)
             }
 
             // path 1
