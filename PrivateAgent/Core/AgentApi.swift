@@ -76,6 +76,7 @@ final class AgentApi: Sendable {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("ios", forHTTPHeaderField: "X-Private-Agent-Platform")
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         if let body {
             req.httpBody = try JSONSerialization.data(withJSONObject: body)

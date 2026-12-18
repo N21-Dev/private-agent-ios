@@ -25,6 +25,10 @@ private final class WorkspaceFixture: URLProtocol {
         case "/v1/health": body = #"{"status":"ok"}"#
         case "/v1/sessions": body = #"{"sessions":[{"id":"s1"},{"id":"s2"}]}"#
         case "/v1/models": body = #"{"models":["example"]}"#
+        case "/v1/sessions/s1/messages":
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Private-Agent-Platform"), "ios")
+            body = #"{"message_id":"m1"}"#
         case "/v1/sessions/s1/snapshot" where url.host == "broken.example": body = "{}"
         case "/v1/sessions/s1/snapshot", "/v1/sessions/s2/snapshot": body = #"{"messages":[]}"#
         default:
@@ -45,6 +49,11 @@ private func fixtureClient(_ config: ConnectionConfig) -> AgentApi {
 }
 
 final class ConnectionTests: XCTestCase {
+    func testMessageIdentifiesIOSClient() async throws {
+        let client = fixtureClient(ConnectionConfig(url: "https://nas.example", token: "fixture"))
+        try await client.send(sessionId: "s1", text: "hello", clientMessageId: "c1", preset: nil)
+    }
+
     func testWorkspaceKeepsSelectedSessionOrFallsBackToFirst() async throws {
         let client = fixtureClient(ConnectionConfig(url: "https://nas.example", token: "fixture"))
         let existing = try await client.workspace(preferredId: "s2")

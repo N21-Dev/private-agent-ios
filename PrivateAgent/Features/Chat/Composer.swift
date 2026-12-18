@@ -127,32 +127,31 @@ struct Composer: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { voice.cancel() }
         }
-        .onAppear { voice.bind(vm: vm) }
+        .onAppear {
+            voice.bind(vm: vm)
+            #if DEBUG && targetEnvironment(simulator)
+            if vm.isPreview && ProcessInfo.processInfo.arguments.contains("-focusComposer") {
+                inputFocused = true
+            }
+            #endif
+        }
         .onDisappear { voice.cancel() }
     }
 
     private var inputField: some View {
-        ZStack(alignment: .leading) {
-            if vm.draft.isEmpty {
-                Text(vm.isPreview ? "输入消息（仅本地）" : "给私人助手发消息")
-                    .font(AppType.bodyLarge)
-                    .foregroundStyle(c.onSurfaceVariant)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-            TextField("", text: Binding(get: { vm.draft }, set: { vm.draft = $0 }), axis: .vertical)
-                .font(AppType.bodyLarge)
-                .foregroundStyle(c.onSurface)
-                .lineLimit(oneLine ? 1 : (compact ? 2 : 5))
-                .tint(c.primary)
-                .focused($inputFocused)
-                .accessibilityLabel("消息输入框")
-                .padding(.horizontal, 12)
-                .padding(.vertical, oneLine ? 0 : 8)
-                .frame(minHeight: 48, alignment: .leading)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, 0)
+        let hint = vm.isPreview ? "输入消息（仅本地）" : "给私人助手发消息"
+        return TextField("消息输入框", text: $vm.draft,
+                         prompt: Text(hint).foregroundColor(c.onSurfaceVariant), axis: .vertical)
+            .textFieldStyle(.plain)
+            .font(AppType.bodyLarge)
+            .foregroundStyle(c.onSurface)
+            .lineLimit(oneLine ? 1 : (compact ? 2 : 5))
+            .tint(c.primary)
+            .focused($inputFocused)
+            .accessibilityLabel("消息输入框")
+            .padding(.horizontal, 12)
+            .padding(.vertical, oneLine ? 0 : 8)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
     }
 
     private var toolsMenu: some View {
