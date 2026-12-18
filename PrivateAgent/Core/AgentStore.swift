@@ -90,6 +90,13 @@ final class AgentStore: ObservableObject {
         models = ["主模型", "备用模型"]
         sessions = sampleSessions
         previewHistory = sampleConversations()
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-sampleTable") {
+            previewHistory["preview-2"] = sampleStorageReport
+            selectSession("preview-2")
+            return
+        }
+        #endif
         selectSession(sessions.first!.id)
     }
 

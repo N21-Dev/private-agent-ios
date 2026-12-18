@@ -98,6 +98,17 @@ struct Composer: View {
             #endif
         }
         .onDisappear { voice.cancel() }
+        #if DEBUG && targetEnvironment(simulator)
+        .task {
+            guard vm.isPreview, ProcessInfo.processInfo.arguments.contains("-sampleSend") else { return }
+            vm.draft = "最近一次备份是什么时候？"
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, vm.isPreview, vm.selectedId == "preview-2" else { return }
+            vm.send()
+            vm.messages.append(AgentMessage(id: "backup-progress", role: "assistant", content: "正在核对备份记录。",
+                                            status: "running", elapsedSeconds: 0))
+        }
+        #endif
     }
 
     private var addMenu: some View {

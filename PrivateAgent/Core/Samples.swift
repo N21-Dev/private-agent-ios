@@ -14,6 +14,26 @@ private let walkStops: [(String, String, String)] = [
     ("18:30", "广州塔", "过桥后沿着滨江步道看灯光。"),
 ]
 
+#if DEBUG && targetEnvironment(simulator)
+let sampleStorageReport = AgentSnapshot(messages: [
+    AgentMessage(id: "storage-q", role: "user", content: "相册备份还有多少可用空间？"),
+    AgentMessage(id: "storage-a", role: "assistant", content: """
+    **存储概览**
+    | 目录 | 容量 | 已用 | 可用 |
+    |:---|---:|---:|---:|
+    | 家庭相册（原图与视频） | 500G | 80% | 100G |
+    | 旅行照片 | 120G | 50% | 60G |
+    | 项目资料 | 200G | 90% | **20G** |
+    | 临时文件 | 100G | 45% | 55G |
+    | `archive` | 800G | 40% | 480G |
+    **备份状态**
+    - 相册备份已完成，原图已保留。
+    """, elapsedSeconds: 3, steps: [
+        RunStep(tool: "检查存储", seconds: 2, summary: "核对各目录的可用空间。", kind: "tool")
+    ])
+])
+#endif
+
 func sampleConversations() -> [String: AgentSnapshot] {
     let walk = walkIntro + "\n\n" + walkStops.map { time, name, text in
         "**\(time)  \(name)**  \n\(text)"

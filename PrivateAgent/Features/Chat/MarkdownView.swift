@@ -1,14 +1,14 @@
 import SwiftUI
 
-// MARK: - 轻量 Markdown 渲染（对照 Android Markwon：标题/粗体/斜体/代码/链接/列表/引用/分隔线）
+// MARK: - 轻量 Markdown 渲染
 
-private struct InlineSegment: Hashable {
+struct InlineSegment: Hashable {
     enum Kind: Hashable { case text, bold, italic, code, link(String) }
     let kind: Kind
     let text: String
 }
 
-private struct MarkdownBlock: Identifiable {
+struct MarkdownBlock: Identifiable {
     enum Kind {
         case heading(Int, [InlineSegment])
         case paragraph([InlineSegment])
@@ -16,6 +16,7 @@ private struct MarkdownBlock: Identifiable {
         case ordered(String, [InlineSegment])
         case quote([InlineSegment])
         case codeBlock(String)
+        case table(MarkdownTable)
         case divider
     }
     let id: Int
@@ -87,7 +88,7 @@ private func parseInline(_ text: String) -> [InlineSegment] {
     return result
 }
 
-private func parseMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
+func parseMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
     let normalized = markdown.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
     let lines = normalized.components(separatedBy: "\n")
     var blocks: [MarkdownBlock] = []
@@ -96,6 +97,22 @@ private func parseMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
     func add(_ kind: MarkdownBlock.Kind) {
         blocks.append(MarkdownBlock(id: counter, kind: kind))
         counter += 1
+    }
+
+    func tableHeader(at index: Int) -> MarkdownTable? {
+        guard index + 1 < lines.count, lines[index].contains("|") else { return nil }
+        return MarkdownTable(header: lines[index], delimiter: lines[index + 1])
+    }
+
+    func startsBlock(_ line: String) -> Bool {
+        if line.isEmpty || line.hasPrefix("#") || line.hasPrefix("```") || line.hasPrefix("~~~")
+            || line.hasPrefix("- ") || line.hasPrefix("* ") || line.hasPrefix("+ ")
+            || line.hasPrefix("> ") || line == ">" || line == "---" || line == "***" || line == "___" {
+            return true
+        }
+        let digits = line.prefix { $0.isNumber }
+        let rest = line.dropFirst(digits.count)
+        return !digits.isEmpty && (rest.hasPrefix(". ") || rest.hasPrefix(") "))
     }
 
     while idx < lines.count {
@@ -159,15 +176,22 @@ private func parseMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
                 continue
             }
         }
+        if var table = tableHeader(at: idx) {
+            idx += 2
+            while idx < lines.count {
+                let next = lines[idx].trimmingCharacters(in: .whitespaces)
+                guard !startsBlock(next), tableHeader(at: idx) == nil, table.append(next) else { break }
+                idx += 1
+            }
+            add(.table(table))
+            continue
+        }
         // 段落：合并连续普通行
         var para: [String] = [trimmed]
         idx += 1
         while idx < lines.count {
             let next = lines[idx].trimmingCharacters(in: .whitespaces)
-            if next.isEmpty || next.hasPrefix("#") || next.hasPrefix("```") || next.hasPrefix("- ")
-                || next.hasPrefix("* ") || next.hasPrefix("> ") || next == "---" { break }
-            let d = next.prefix { $0.isNumber }
-            if !d.isEmpty, next.dropFirst(d.count).hasPrefix(". ") { break }
+            if startsBlock(next) || tableHeader(at: idx) != nil { break }
             para.append(next)
             idx += 1
         }
@@ -178,8 +202,7 @@ private func parseMarkdownBlocks(_ markdown: String) -> [MarkdownBlock] {
 
 struct MarkdownView: View {
     let content: String
-
-    @State private var blocks: [MarkdownBlock] = []
+    @ScaledMetric(relativeTo: .subheadline) private var maxCellWidth: CGFloat = 148
 
     init(_ content: String) {
         self.content = content
@@ -187,13 +210,11 @@ struct MarkdownView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(blocks) { block in
+            ForEach(parseMarkdownBlocks(content)) { block in
                 blockView(block.kind)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onAppear { blocks = parseMarkdownBlocks(content) }
-        .onChange(of: content) { _, value in blocks = parseMarkdownBlocks(value) }
         .environment(\.openURL, OpenURLAction { url in
             ViewerRouter.shared.openBrowser(url.absoluteString)
             return .handled
@@ -240,8 +261,45 @@ struct MarkdownView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
                 .textSelection(.enabled)
+        case .table(let table):
+            ScrollView(.horizontal) {
+                Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+                    tableRow(table.header, alignments: table.alignments)
+                        .fontWeight(.semibold)
+                        .background(Color(uiColor: .secondarySystemBackground))
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(table.rows.indices, id: \.self) { index in
+                        Divider().gridCellUnsizedAxes(.horizontal)
+                        tableRow(table.rows[index], alignments: table.alignments)
+                    }
+                }
+                .font(.subheadline.monospacedDigit())
+                .textSelection(.enabled)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(Color(uiColor: .separator), lineWidth: 0.5)
+                        .allowsHitTesting(false)
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .fixedSize(horizontal: false, vertical: true)
         case .divider:
             Divider()
+        }
+    }
+
+    private func tableRow(_ cells: [String], alignments: [TextAlignment]) -> some View {
+        GridRow(alignment: .top) {
+            ForEach(cells.indices, id: \.self) { index in
+                let alignment = alignments[index]
+                Text(inline(parseInline(cells[index])))
+                    .multilineTextAlignment(alignment)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: maxCellWidth, alignment: alignment == .trailing ? .trailing :
+                            (alignment == .center ? .center : .leading))
+                    .padding(.horizontal, 7).padding(.vertical, 8)
+            }
         }
     }
 

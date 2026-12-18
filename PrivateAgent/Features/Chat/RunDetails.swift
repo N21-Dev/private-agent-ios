@@ -20,7 +20,7 @@ struct RunHeaderView: View {
     @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
-        RunDisclosure(available: !message.steps.isEmpty, feedback: feedback) {
+        RunDisclosure(available: !message.steps.isEmpty, title: "执行过程", feedback: feedback) {
             HStack(spacing: 10) {
                 Mark(34)
                 VStack(alignment: .leading, spacing: 2) {
@@ -41,7 +41,7 @@ struct RunHeaderView: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(message.steps.indices, id: \.self) { index in
                     let step = message.steps[index]
-                    RunDisclosure(available: !step.summary.isBlank, feedback: feedback) {
+                    RunDisclosure(available: !step.summary.isBlank, title: step.title, feedback: feedback) {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: step.tool != nil ? "wrench.and.screwdriver" :
                                     (step.kind == "update" ? "bubble.left" : "sparkles"))
@@ -92,6 +92,7 @@ struct RunHeaderView: View {
 
 private struct RunDisclosure<Label: View, Detail: View>: View {
     let available: Bool
+    let title: String
     let feedback: HapticsEngine
     @ViewBuilder let label: () -> Label
     @ViewBuilder let detail: () -> Detail
@@ -106,27 +107,27 @@ private struct RunDisclosure<Label: View, Detail: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if available {
-                Button {
-                    feedback.expand(!open)
-                    withAnimation(reduceMotion ? nil : .snappy(duration: 0.26)) { open.toggle() }
-                } label: {
-                    HStack(spacing: 8) {
-                        label()
+            HStack(spacing: 0) {
+                label().accessibilityElement(children: .combine)
+                if available {
+                    Button {
+                        feedback.expand(!open)
+                        withAnimation(reduceMotion ? nil : .snappy(duration: 0.26)) { open.toggle() }
+                    } label: {
                         Image(systemName: "chevron.right")
                             .font(.caption2.bold()).foregroundStyle(.secondary)
                             .rotationEffect(.degrees(open ? 90 : 0))
-                            .accessibilityHidden(true)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                    .contentShape(Rectangle())
+                    .buttonStyle(PressFeedback())
+                    .accessibilityLabel(title)
+                    .accessibilityValue(open ? "已展开" : "已收起")
+                    .help((open ? "收起" : "展开") + title)
                 }
-                .buttonStyle(.plain)
-                .accessibilityValue(open ? "已展开" : "已收起")
-                if open { detail().transition(.opacity) }
-            } else {
-                label().frame(minHeight: 44).accessibilityElement(children: .combine)
             }
+            .frame(minHeight: 44)
+            if available && open { detail().transition(.opacity) }
         }
         #if DEBUG && targetEnvironment(simulator)
         .onAppear { if previewExpanded { open = true } }

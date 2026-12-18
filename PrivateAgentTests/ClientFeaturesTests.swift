@@ -103,6 +103,16 @@ final class ClientFeaturesTests: XCTestCase {
         XCTAssertFalse(end.shouldFollow(from: longer, preview: false))
     }
 
+    func testSendingWithKeyboardOpenRecoversAnOffscreenTranscript() {
+        let reading = ChatViewport(frame: CGRect(x: 0, y: -500, width: 375, height: 1200), visibleHeight: 320)
+        let overshot = ChatViewport(frame: CGRect(x: 0, y: -1450, width: 375, height: 1400), visibleHeight: 320)
+        let settled = ChatViewport(frame: CGRect(x: 0, y: -1080, width: 375, height: 1400), visibleHeight: 320)
+        XCTAssertFalse(overshot.atBottom)
+        XCTAssertTrue(overshot.shouldFollow(from: reading, preview: false))
+        XCTAssertFalse(settled.shouldFollow(from: overshot, preview: false))
+        XCTAssertFalse(ChatViewport(frame: .zero, visibleHeight: 320).shouldFollow(from: reading, preview: false))
+    }
+
     func testStopsOversizeReads() throws {
         let dir = FileManager.default.temporaryDirectory
         let out1 = dir.appendingPathComponent("limit-\(UUID().uuidString).tmp")

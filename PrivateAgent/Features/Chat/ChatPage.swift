@@ -72,15 +72,18 @@ struct ChatViewport: Equatable, Sendable {
     let contentHeight: CGFloat
     let visibleHeight: CGFloat
     let atBottom: Bool
+    private let pastEnd: Bool
 
     init(frame: CGRect, visibleHeight: CGFloat) {
         self.contentHeight = frame.height
         self.visibleHeight = visibleHeight
-        atBottom = frame.maxY <= visibleHeight + 12
+        pastEnd = frame.height > 0 && frame.maxY <= 0
+        atBottom = !pastEnd && frame.maxY <= visibleHeight + 12
     }
 
     func shouldFollow(from previous: ChatViewport?, preview: Bool) -> Bool {
-        guard !atBottom, visibleHeight > 0 else { return false }
+        guard !atBottom, visibleHeight > 0, contentHeight > 0 else { return false }
+        if pastEnd { return true }
         guard let previous else { return !preview }
         return previous.atBottom && (contentHeight != previous.contentHeight || visibleHeight != previous.visibleHeight)
     }
@@ -90,7 +93,7 @@ private struct MessageList: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var vm: AgentStore
     @Binding var focusToken: Int
-    @Namespace private var bottom
+    @State private var scrollRequest = 0
     @State private var viewport: ChatViewport?
     @State private var showJump = false
 
@@ -102,7 +105,7 @@ private struct MessageList: View {
                     ToolButton(icon: "arrow.down", label: "回到最新消息", size: 17) {
                         vm.feedback.select()
                         withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
-                            proxy.scrollTo(bottom, anchor: .bottom)
+                            scrollToLatest(proxy)
                         }
                     }
                     .floatingSurface(Circle()).padding(.top, 4)
@@ -112,11 +115,16 @@ private struct MessageList: View {
         }
     }
 
+    private func scrollToLatest(_ proxy: ScrollViewProxy) {
+        guard let last = vm.messages.last else { return }
+        proxy.scrollTo(last.id, anchor: .bottom)
+    }
+
     private func transcript(_ proxy: ScrollViewProxy) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 22) {
                 ForEach(vm.messages) { msg in
-                    Group {
+                    VStack(alignment: .leading, spacing: 0) {
                         if msg.role == "user" {
                             UserBubble(text: msg.content)
                         } else {
@@ -127,27 +135,32 @@ private struct MessageList: View {
                             }
                         }
                     }
-                    .id(msg.id)
-                    .transition(reduceMotion ? .opacity : .offset(y: 8).combined(with: .opacity))
                 }
             }
             .padding(.horizontal, 20).padding(.top, 18)
-            .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: vm.messages.last?.id)
             .onGeometryChange(for: ChatViewport.self) { geo in
                 ChatViewport(frame: geo.frame(in: .scrollView),
                              visibleHeight: geo.bounds(of: .scrollView)?.height ?? 0)
             } action: { current in
-                guard current.visibleHeight > 0 else { return }
+                guard current.visibleHeight > 0, current.contentHeight > 0 else { return }
                 let follow = current.shouldFollow(from: viewport, preview: vm.isPreview)
                 viewport = current
                 showJump = !current.atBottom && !follow
-                if follow { proxy.scrollTo(bottom, anchor: .bottom) }
+                if follow { scrollRequest += 1 }
             }
-            Color.clear.frame(height: 4).id(bottom).accessibilityHidden(true)
         }
         .scrollDismissesKeyboard(.interactively)
         .onChange(of: vm.messages.last(where: { $0.role == "user" })?.id) { _, id in
-            if id != nil { proxy.scrollTo(bottom, anchor: .bottom) }
+            guard id != nil else { return }
+            showJump = false
+            scrollRequest += 1
+        }
+        // Coalesce the send and keyboard resize, then target a real row in the updated stack.
+        .task(id: scrollRequest) {
+            guard scrollRequest > 0 else { return }
+            await Task.yield()
+            guard !Task.isCancelled else { return }
+            scrollToLatest(proxy)
         }
     }
 }

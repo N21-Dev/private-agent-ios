@@ -170,6 +170,12 @@ jobs:
           xcrun simctl ui "$UDID" appearance dark
           sleep 7
           xcrun simctl io "$UDID" screenshot build/previews/dark.png
+          xcrun simctl launch --terminate-running-process "$UDID" dev.xiaoyn.privateagent -sampleTable
+          sleep 10
+          xcrun simctl io "$UDID" screenshot build/previews/table.png
+          xcrun simctl launch --terminate-running-process "$UDID" dev.xiaoyn.privateagent -sampleTable -focusComposer -sampleSend
+          sleep 12
+          xcrun simctl io "$UDID" screenshot build/previews/after-send.png
           xcrun simctl launch --terminate-running-process "$UDID" dev.xiaoyn.privateagent -focusComposer
           sleep 5
           for frame in 1 2 3; do
