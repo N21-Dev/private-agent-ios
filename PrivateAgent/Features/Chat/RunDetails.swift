@@ -17,6 +17,7 @@ struct RunHeaderView: View {
     let message: AgentMessage
     @State private var sampledAt = ProcessInfo.processInfo.systemUptime
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var type
 
     var body: some View {
         RunDisclosure(available: !message.steps.isEmpty, feedback: feedback) {
@@ -63,10 +64,13 @@ struct RunHeaderView: View {
     }
 
     private func status(_ seconds: Int?) -> some View {
-        let value = statusName(message.status) + (seconds.map { " · 已运行 \($0) 秒" } ?? "")
+        let separator = type.isAccessibilitySize ? "\n" : " · "
+        let value = statusName(message.status) + (seconds.map { "\(separator)已运行 \($0) 秒" } ?? "")
         return HStack(spacing: 5) {
             if message.status.inProgress { ProgressView().controlSize(.mini) }
             Text(value).monospacedDigit()
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(reduceMotion ? .identity : .numericText())
                 .animation(reduceMotion ? nil : .smooth(duration: 0.18), value: seconds)
         }

@@ -13,7 +13,10 @@ struct Composer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var hasContent: Bool { !vm.draft.isBlank || vm.location != nil }
-    private var hint: String { vm.isPreview ? "输入消息（仅本地）" : "给私人助手发消息" }
+    private var hint: String {
+        if type.isAccessibilitySize { return vm.isPreview ? "预览" : "消息" }
+        return vm.isPreview ? "输入消息（仅本地）" : "给私人助手发消息"
+    }
     private var motion: Animation? { reduceMotion ? nil : .snappy(duration: 0.23) }
 
     var body: some View {
@@ -36,7 +39,7 @@ struct Composer: View {
                             .textFieldStyle(.plain)
                             .lineLimit(1...(vertical == .compact ? 2 : (type.isAccessibilitySize ? 3 : 5)))
                             .focused($focused)
-                            .accessibilityLabel("消息输入框")
+                            .accessibilityLabel(vm.isPreview ? "消息输入框，仅本地预览" : "消息输入框")
                             .padding(.leading, 16).padding(.vertical, 10)
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         if hasContent {
@@ -87,6 +90,9 @@ struct Composer: View {
             voice.bind(vm: vm)
             #if DEBUG && targetEnvironment(simulator)
             if vm.isPreview && ProcessInfo.processInfo.arguments.contains("-focusComposer") {
+                if ProcessInfo.processInfo.arguments.contains("-sampleDraft") {
+                    vm.draft = "输"
+                }
                 focused = true
             }
             #endif

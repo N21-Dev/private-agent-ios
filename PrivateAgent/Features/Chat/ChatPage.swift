@@ -92,56 +92,62 @@ private struct MessageList: View {
     @Binding var focusToken: Int
     @Namespace private var bottom
     @State private var viewport: ChatViewport?
+    @State private var showJump = false
 
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 22) {
-                    ForEach(vm.messages) { msg in
-                        Group {
-                            if msg.role == "user" {
-                                UserBubble(text: msg.content)
-                            } else {
-                                AnswerView(message: msg, preview: vm.isPreview, canQuote: vm.canEdit, feedback: vm.feedback) {
-                                    vm.feedback.select()
-                                    vm.quote = msg.content
-                                    focusToken += 1
-                                }
-                            }
-                        }
-                        .id(msg.id)
-                        .transition(reduceMotion ? .opacity : .offset(y: 8).combined(with: .opacity))
-                    }
-                }
-                .padding(.horizontal, 20).padding(.top, 18)
-                .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: vm.messages.last?.id)
-                .onGeometryChange(for: ChatViewport.self) { geo in
-                    ChatViewport(frame: geo.frame(in: .scrollView),
-                                 visibleHeight: geo.bounds(of: .scrollView)?.height ?? 0)
-                } action: { current in
-                    guard current.visibleHeight > 0 else { return }
-                    let follow = current.shouldFollow(from: viewport, preview: vm.isPreview)
-                    viewport = current
-                    if follow { proxy.scrollTo(bottom, anchor: .bottom) }
-                }
-                Color.clear.frame(height: 4).id(bottom).accessibilityHidden(true)
-            }
-            .scrollDismissesKeyboard(.interactively)
-            .onChange(of: vm.messages.last(where: { $0.role == "user" })?.id) { _, id in
-                if id != nil { proxy.scrollTo(bottom, anchor: .bottom) }
-            }
-            .overlay(alignment: .bottom) {
-                if viewport?.atBottom == false {
+            VStack(spacing: 0) {
+                transcript(proxy)
+                if showJump {
                     ToolButton(icon: "arrow.down", label: "回到最新消息", size: 17) {
                         vm.feedback.select()
                         withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
                             proxy.scrollTo(bottom, anchor: .bottom)
                         }
                     }
-                    .floatingSurface(Circle()).padding(.bottom, 4)
+                    .floatingSurface(Circle()).padding(.top, 4)
                     .transition(.opacity)
                 }
             }
+        }
+    }
+
+    private func transcript(_ proxy: ScrollViewProxy) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 22) {
+                ForEach(vm.messages) { msg in
+                    Group {
+                        if msg.role == "user" {
+                            UserBubble(text: msg.content)
+                        } else {
+                            AnswerView(message: msg, preview: vm.isPreview, canQuote: vm.canEdit, feedback: vm.feedback) {
+                                vm.feedback.select()
+                                vm.quote = msg.content
+                                focusToken += 1
+                            }
+                        }
+                    }
+                    .id(msg.id)
+                    .transition(reduceMotion ? .opacity : .offset(y: 8).combined(with: .opacity))
+                }
+            }
+            .padding(.horizontal, 20).padding(.top, 18)
+            .animation(reduceMotion ? nil : .smooth(duration: 0.24), value: vm.messages.last?.id)
+            .onGeometryChange(for: ChatViewport.self) { geo in
+                ChatViewport(frame: geo.frame(in: .scrollView),
+                             visibleHeight: geo.bounds(of: .scrollView)?.height ?? 0)
+            } action: { current in
+                guard current.visibleHeight > 0 else { return }
+                let follow = current.shouldFollow(from: viewport, preview: vm.isPreview)
+                viewport = current
+                showJump = !current.atBottom && !follow
+                if follow { proxy.scrollTo(bottom, anchor: .bottom) }
+            }
+            Color.clear.frame(height: 4).id(bottom).accessibilityHidden(true)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .onChange(of: vm.messages.last(where: { $0.role == "user" })?.id) { _, id in
+            if id != nil { proxy.scrollTo(bottom, anchor: .bottom) }
         }
     }
 }

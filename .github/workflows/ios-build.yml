@@ -172,6 +172,9 @@ jobs:
             xcrun simctl io "$UDID" screenshot "build/previews/composer-$frame.png"
             sleep 0.25
           done
+          xcrun simctl launch --terminate-running-process "$UDID" dev.xiaoyn.privateagent -focusComposer -sampleDraft
+          sleep 5
+          xcrun simctl io "$UDID" screenshot build/previews/first-character.png
           xcrun simctl ui "$UDID" appearance light
           for panel in history settings connection models haptics alerts; do
             SIMCTL_CHILD_PREVIEW_PANEL="$panel" xcrun simctl launch --terminate-running-process "$UDID" dev.xiaoyn.privateagent
