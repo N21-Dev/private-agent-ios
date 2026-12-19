@@ -1,4 +1,6 @@
 import SwiftUI
+import PhotosUI
+import UniformTypeIdentifiers
 
 struct Composer: View {
     @ObservedObject var vm: AgentStore
@@ -6,13 +8,15 @@ struct Composer: View {
     let models: () -> Void
     @StateObject private var voice = VoiceController()
     @State private var locating = false
+    @State private var picking = false
+    @State private var photoItems: [PhotosPickerItem] = []
     @FocusState private var focused: Bool
     @Environment(\.scenePhase) private var phase
     @Environment(\.verticalSizeClass) private var vertical
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var hasContent: Bool { !vm.draft.isBlank || vm.location != nil }
+    private var hasContent: Bool { !vm.draft.isBlank || vm.location != nil || !vm.attachments.isEmpty }
     private var hint: String {
         if type.isAccessibilitySize { return vm.isPreview ? "预览" : "消息" }
         return vm.isPreview ? "输入消息（仅本地）" : "给私人助手发消息"
@@ -28,6 +32,9 @@ struct Composer: View {
                 } else {
                     if !vm.quote.isEmpty {
                         attachment("quote.opening", vm.quote, "取消引用") { vm.quote = "" }
+                    }
+                    ForEach(vm.attachments) { item in
+                        attachment("paperclip", item.name, "移除附件") { vm.removeAttachment(item.id) }
                     }
                     if let fix = vm.location {
                         attachment("location.fill", fix.coordinates, "移除位置") { vm.location = nil }
@@ -53,8 +60,8 @@ struct Composer: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(PressFeedback())
-                            .disabled(!vm.canEdit)
-                            .opacity(vm.canEdit ? 1 : 0.4)
+                            .disabled(!vm.canSend)
+                            .opacity(vm.canSend ? 1 : 0.4)
                             .accessibilityLabel(vm.location == nil ? "发送消息" : "发送含位置的消息")
                             .transition(reduceMotion ? .opacity : .scale(scale: 0.72).combined(with: .opacity))
                         } else {
@@ -76,6 +83,24 @@ struct Composer: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, vertical == .compact ? 3 : 8)
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            if case .success(let urls) = result {
+                for url in urls {
+                    guard let data = try? Data(contentsOf: url), let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType else { continue }
+                    vm.addAttachment(AgentAttachment(id: UUID().uuidString, name: url.lastPathComponent, mime: type, data: data))
+                }
+            }
+        }
+        .onChange(of: photoItems) { _, items in
+            Task {
+                for item in items {
+                    guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
+                    let type = item.supportedContentTypes.first?.preferredMIMEType ?? "application/octet-stream"
+                    vm.addAttachment(AgentAttachment(id: UUID().uuidString, name: type.hasPrefix("video/") ? "视频.mp4" : "图片.jpg", mime: type, data: data))
+                }
+                photoItems = []
+            }
+        }
         .sheet(isPresented: $locating) {
             LocationDialog(vm: vm) { locating = false }
                 .presentationDetents([.medium, .large])
@@ -113,7 +138,10 @@ struct Composer: View {
 
     private var addMenu: some View {
         Menu {
-            Button("查看文件", systemImage: "folder") { DocumentPickerPresenter.shared.pick() }
+            PhotosPicker(selection: $photoItems, maxSelectionCount: 8, matching: .any(of: [.images, .videos])) {
+                Label("图片或视频", systemImage: "photo.on.rectangle")
+            }
+            Button("选择文件", systemImage: "folder") { picking = true }
             Button("浏览器", systemImage: "safari") { ViewerRouter.shared.openBrowser() }
             Button(vm.location == nil ? "添加大致位置" : "更新大致位置", systemImage: "location") {
                 focused = false

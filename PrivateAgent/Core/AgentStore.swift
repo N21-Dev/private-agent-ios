@@ -24,12 +24,23 @@ final class AgentStore: ObservableObject {
     @Published var working = false
     @Published var notice = ""
     @Published var location: MessageLocation?
+    @Published var attachments: [AgentAttachment] = []
     @Published private(set) var selectedId = ""
 
     @Published var sessions: [AgentSession] = []
     @Published var messages: [AgentMessage] = []
     @Published var models: [String] = []
     @Published var presets: PresetsStore
+
+    func addAttachment(_ attachment: AgentAttachment) {
+        guard attachment.data.count <= 12 * 1024 * 1024, attachments.count < 8 else {
+            notice = "附件过大或数量过多"
+            return
+        }
+        attachments.append(attachment)
+    }
+
+    func removeAttachment(_ id: String) { attachments.removeAll { $0.id == id } }
 
     var draft: String {
         get { drafts[selectedId] ?? "" }
@@ -64,6 +75,7 @@ final class AgentStore: ObservableObject {
     var isPreview: Bool { config.url.isBlank }
     var selectedSession: AgentSession? { sessions.first { $0.id == selectedId } }
     var canEdit: Bool { !working && (connected || isPreview) }
+    var canSend: Bool { connected || isPreview }
     var connectionLabel: String {
         if isPreview { return "本地预览" }
         if connected { return "已连接" }
@@ -115,9 +127,9 @@ final class AgentStore: ObservableObject {
     }
 
     private func display(_ snapshot: AgentSnapshot) {
-        if messages != snapshot.messages {
-            messages = snapshot.messages
-        }
+        // 增量同步只更新同 ID 消息，并保留本地刚发送的行，避免失败/重试时上下文断裂。
+        let merged = messages.isEmpty ? snapshot.messages : AgentSnapshot(messages: messages).applying(snapshot).messages
+        if messages != merged { messages = merged }
     }
 
     func dismissNotice() {
@@ -324,8 +336,9 @@ final class AgentStore: ObservableObject {
     func send() {
         guard let session = selectedSession else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let files = attachments
         let attached = location
-        if (text.isEmpty && attached == nil) || !canEdit { return }
+        if (text.isEmpty && attached == nil && files.isEmpty) || !canSend { return }
         if let attached, !attached.isFresh(monotonicNowMs()) {
             location = nil
             feedback.reject()
@@ -337,6 +350,7 @@ final class AgentStore: ObservableObject {
         drafts[selectedId] = ""
         quotes[selectedId] = ""
         location = nil
+        attachments = []
         if isPreview {
             if messages.isEmpty && session.title == "新会话" {
                 let firstLine = text.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? ""
@@ -346,6 +360,22 @@ final class AgentStore: ObservableObject {
             messages.append(AgentMessage(id: UUID().uuidString, role: "user", content: clean))
             feedback.sent()
             notice = "本地预览：消息没有发送给 Agent"
+            return
+        }
+        if working && connected {
+            let clientId = UUID().uuidString
+            Task { [weak self] in
+                guard let self else { return }
+                do {
+                    try await self.api!.send(sessionId: session.id, text: clean, clientMessageId: clientId,
+                                             preset: self.presets.entries[session.model], attachments: files)
+                    self.feedback.sent()
+                } catch {
+                    self.drafts[session.id] = text
+                    self.attachments = files
+                    self.notice = (error as? ApiError)?.message ?? error.localizedDescription
+                }
+            }
             return
         }
         runAction(onError: {
@@ -363,11 +393,10 @@ final class AgentStore: ObservableObject {
             }
             self.pendingMessage = (session.id, clean, clientId)
             try await self.api!.send(sessionId: session.id, text: clean, clientMessageId: clientId,
-                                     preset: self.presets.entries[session.model])
+                                     preset: self.presets.entries[session.model], attachments: files)
             self.pendingMessage = nil
             self.feedback.sent()
-            // An accepted send advances the revision. The foreground loop can now fetch just those rows.
-            if self.revision != nil && self.foreground { return }
+            // 即使前台同步已开启，也立即读取一次，避免新消息等到长轮询结束。
             do {
                 try await self.loadRemote()
             } catch {

@@ -150,10 +150,13 @@ private struct MessageList: View {
             }
         }
         .scrollDismissesKeyboard(.interactively)
-        .onChange(of: vm.messages.last(where: { $0.role == "user" })?.id) { _, id in
+        .onChange(of: vm.messages.last?.id) { _, id in
             guard id != nil else { return }
-            showJump = false
-            scrollRequest += 1
+            // 只在用户发送或当前已贴底时跟随；运行状态更新不反复抢夺滚动位置。
+            if vm.messages.last?.role == "user" || viewport?.atBottom == true {
+                showJump = false
+                scrollRequest += 1
+            }
         }
         // Coalesce the send and keyboard resize, then target a real row in the updated stack.
         .task(id: scrollRequest) {

@@ -37,6 +37,13 @@ struct RunStep: Equatable, Sendable {
     }
 }
 
+struct AgentAttachment: Identifiable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let mime: String
+    let data: Data
+}
+
 struct AgentMessage: Identifiable, Equatable, Sendable {
     let id: String
     let role: String

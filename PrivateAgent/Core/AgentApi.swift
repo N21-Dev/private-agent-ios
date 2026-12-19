@@ -220,8 +220,11 @@ final class AgentApi: Sendable {
         _ = try await request("PATCH", "/v1/sessions/\(segment(id))", body: body)
     }
 
-    func send(sessionId: String, text: String, clientMessageId: String, preset: ModelPreset?) async throws {
+    func send(sessionId: String, text: String, clientMessageId: String, preset: ModelPreset?, attachments: [AgentAttachment] = []) async throws {
         var body: [String: Any] = ["text": text, "client_message_id": clientMessageId]
+        if !attachments.isEmpty {
+            body["attachments"] = attachments.map { ["name": $0.name, "mime": $0.mime, "data": $0.data.base64EncodedString()] }
+        }
         if let preset, preset.temperature != nil || preset.maxTokens != nil {
             var options: [String: Any] = [:]
             if let temp = preset.temperature { options["temperature"] = temp }
