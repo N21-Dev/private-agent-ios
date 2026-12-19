@@ -203,6 +203,23 @@ final class ConnectionTests: XCTestCase {
     }
 
     @MainActor
+    func testSendClearsComposerAndRebuildsInput() {
+        let vm = AgentStore(store: TestConnectionStore(), makeClient: fixtureClient)
+        vm.draft = "清空测试"
+        let before = vm.composerRevision
+        var updates = 0
+        let observation = vm.objectWillChange.sink { updates += 1 }
+        defer { observation.cancel() }
+        vm.send()
+        XCTAssertEqual(vm.draft, "")
+        XCTAssertEqual(vm.quote, "")
+        XCTAssertEqual(vm.composerRevision, before + 1)
+        XCTAssertGreaterThan(updates, 0)
+        XCTAssertEqual(vm.messages.last?.role, "user")
+        XCTAssertEqual(vm.messages.last?.content, "清空测试")
+    }
+
+    @MainActor
     func testSelectedModelIsOneEntryEvenWhenMissingFromCatalog() async {
         let vm = AgentStore(store: TestConnectionStore(), makeClient: fixtureClient)
         vm.changeModel("local/model-01")

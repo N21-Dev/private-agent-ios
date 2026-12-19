@@ -23,6 +23,7 @@ final class AgentStore: ObservableObject {
     @Published var connected = false
     @Published var working = false
     @Published var notice = ""
+    @Published private(set) var composerRevision = 0
     @Published var location: MessageLocation?
     @Published var attachments: [AgentAttachment] = []
     @Published private(set) var selectedId = ""
@@ -351,6 +352,9 @@ final class AgentStore: ObservableObject {
         quotes[selectedId] = ""
         location = nil
         attachments = []
+        // 让输入框在发送后立即重建为空白，避免聚焦中的多行输入框残留已发送文字。
+        composerRevision &+= 1
+        objectWillChange.send()
         if isPreview {
             if messages.isEmpty && session.title == "新会话" {
                 let firstLine = text.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? ""

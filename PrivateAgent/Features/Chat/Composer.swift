@@ -46,6 +46,7 @@ struct Composer: View {
                             .textFieldStyle(.plain)
                             .lineLimit(1...(vertical == .compact ? 2 : (type.isAccessibilitySize ? 3 : 5)))
                             .focused($focused)
+                            .id(vm.composerRevision)
                             .accessibilityLabel(vm.isPreview ? "消息输入框，仅本地预览" : "消息输入框")
                             .padding(.leading, 16).padding(.vertical, 10)
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -108,6 +109,10 @@ struct Composer: View {
         }
         .sheet(isPresented: $voice.needsPermission) { VoicePermissionPrompt(voice: voice) }
         .onChange(of: focusToken) { _, _ in focused = true }
+        .onChange(of: vm.composerRevision) { _, _ in
+            guard focused else { return }
+            DispatchQueue.main.async { focused = true }
+        }
         .onChange(of: phase) { _, value in
             if value == .background { voice.cancel() }
         }
