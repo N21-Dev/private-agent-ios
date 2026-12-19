@@ -9,6 +9,8 @@ struct Composer: View {
     @StateObject private var voice = VoiceController()
     @State private var locating = false
     @State private var picking = false
+    @State private var showingLibrary = false
+    @State private var importingMedia = false
     @State private var photoItems: [PhotosPickerItem] = []
     @FocusState private var focused: Bool
     @Environment(\.scenePhase) private var phase
@@ -84,6 +86,9 @@ struct Composer: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, vertical == .compact ? 3 : 8)
+        .photosPicker(isPresented: $showingLibrary, selection: $photoItems,
+                      maxSelectionCount: max(1, 8 - vm.attachments.count),
+                      matching: .any(of: [.images, .videos]))
         .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result {
                 for url in urls {
@@ -93,13 +98,25 @@ struct Composer: View {
             }
         }
         .onChange(of: photoItems) { _, items in
-            Task {
+            guard !items.isEmpty, !importingMedia else { return }
+            importingMedia = true
+            let session = vm.selectedId
+            Task { @MainActor in
+                defer { photoItems = []; importingMedia = false }
                 for item in items {
-                    guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
-                    let type = item.supportedContentTypes.first?.preferredMIMEType ?? "application/octet-stream"
-                    vm.addAttachment(AgentAttachment(id: UUID().uuidString, name: type.hasPrefix("video/") ? "视频.mp4" : "图片.jpg", mime: type, data: data))
+                    let data = try? await item.loadTransferable(type: Data.self)
+                    guard session == vm.selectedId else { return }
+                    guard let data, !data.isEmpty else {
+                        vm.notice = "无法读取所选图片或视频，请确认已下载到本机，或尝试选择文件。"
+                        continue
+                    }
+                    let format = item.supportedContentTypes.first { $0.conforms(to: .movie) || $0.conforms(to: .image) }
+                    let movie = format?.conforms(to: .movie) == true
+                    let mime = format?.preferredMIMEType ?? (movie ? "video/mp4" : "image/jpeg")
+                    let ext = format?.preferredFilenameExtension ?? (movie ? "mp4" : "jpg")
+                    let name = (movie ? "视频." : "图片.") + ext
+                    vm.addAttachment(AgentAttachment(id: UUID().uuidString, name: name, mime: mime, data: data))
                 }
-                photoItems = []
             }
         }
         .sheet(isPresented: $locating) {
@@ -143,9 +160,10 @@ struct Composer: View {
 
     private var addMenu: some View {
         Menu {
-            PhotosPicker(selection: $photoItems, maxSelectionCount: 8, matching: .any(of: [.images, .videos])) {
-                Label("图片或视频", systemImage: "photo.on.rectangle")
-            }
+            Button(importingMedia ? "正在读取媒体…" : "图片或视频", systemImage: "photo.on.rectangle") {
+                focused = false
+                showingLibrary = true
+            }.disabled(importingMedia)
             Button("选择文件", systemImage: "folder") { picking = true }
             Button("浏览器", systemImage: "safari") { ViewerRouter.shared.openBrowser() }
             Button(vm.location == nil ? "添加大致位置" : "更新大致位置", systemImage: "location") {
@@ -167,6 +185,7 @@ struct Composer: View {
                 .foregroundStyle(.primary)
                 .frame(width: 48, height: 48)
                 .floatingSurface(Circle())
+                .contentShape(Rectangle())
         }
         .accessibilityLabel("更多操作")
     }
