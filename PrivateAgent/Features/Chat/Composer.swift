@@ -1,6 +1,7 @@
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
+import UIKit
 
 struct Composer: View {
     @ObservedObject var vm: AgentStore
@@ -50,6 +51,7 @@ struct Composer: View {
                             .focused($focused)
                             .id(vm.composerRevision)
                             .accessibilityLabel(vm.isPreview ? "消息输入框，仅本地预览" : "消息输入框")
+                            .background(InputAssistantDisabler())
                             .padding(.leading, 16).padding(.vertical, 10)
                             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         if hasContent {
@@ -223,6 +225,34 @@ struct Composer: View {
                            tint: .red, onClick: voice.finish)
             }
         }
+    }
+}
+
+
+private struct InputAssistantDisabler: UIViewRepresentable {
+    func makeUIView(context: Context) -> AssistantDisablingView { AssistantDisablingView() }
+    func updateUIView(_ uiView: AssistantDisablingView, context: Context) {}
+}
+
+private final class AssistantDisablingView: UIView {
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        DispatchQueue.main.async { [weak self] in self?.disableInputAssistants() }
+    }
+
+    private func disableInputAssistants() {
+        guard let root = window else { return }
+        func visit(_ view: UIView) {
+            if let input = view as? UITextField {
+                input.inputAssistantItem.leadingBarButtonGroups = []
+                input.inputAssistantItem.trailingBarButtonGroups = []
+            } else if let input = view as? UITextView {
+                input.inputAssistantItem.leadingBarButtonGroups = []
+                input.inputAssistantItem.trailingBarButtonGroups = []
+            }
+            view.subviews.forEach(visit)
+        }
+        visit(root)
     }
 }
 
