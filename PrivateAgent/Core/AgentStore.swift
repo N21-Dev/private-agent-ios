@@ -101,15 +101,16 @@ final class AgentStore: ObservableObject {
 
     private func showSamples() {
         models = ["主模型", "备用模型"]
-        sessions = sampleSessions
         previewHistory = sampleConversations()
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("-sampleTable") {
             previewHistory["preview-2"] = sampleStorageReport
-            selectSession("preview-2")
+            sessions = Array(sampleSessions.dropFirst().prefix(1))
+            selectSession(sessions.first!.id)
             return
         }
         #endif
+        sessions = Array(sampleSessions.prefix(1))
         selectSession(sessions.first!.id)
     }
 
@@ -262,61 +263,6 @@ final class AgentStore: ObservableObject {
         alerts.observe(id: selectedId, messages: workspace.snapshot.messages)
     }
 
-    func newSession() {
-        if !connected {
-            if !isPreview { notice = "请先重新连接"; return }
-            let model = presets.defaultId ?? selectedSession?.model ?? "主模型"
-            savePreview()
-            let id = UUID().uuidString
-            sessions.insert(AgentSession(id: id, title: "新会话", model: model, updatedAt: "刚刚"), at: 0)
-            setSelected(id)
-            messages = []
-            return
-        }
-        runAction {
-            self.setSelected(try await self.api!.createSession(model: self.presets.defaultId ?? self.selectedSession?.model ?? ""))
-            try await self.loadRemote()
-        }
-    }
-
-    func forkSession() {
-        guard let current = selectedSession else { return }
-        if !connected {
-            if !isPreview { notice = "请先重新连接"; return }
-            let copy = messages
-            savePreview()
-            let id = UUID().uuidString
-            sessions.insert(AgentSession(id: id, title: "\(current.title) · 分支", model: current.model, updatedAt: "刚刚"), at: 0)
-            setSelected(id)
-            messages = copy
-            return
-        }
-        runAction {
-            self.setSelected(try await self.api!.forkSession(id: current.id))
-            try await self.loadRemote()
-        }
-    }
-
-    func renameSession(_ title: String) {
-        guard let current = selectedSession else { return }
-        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if clean.isBlank || clean.count > 40 {
-            notice = "名称需为 1–40 个字"
-            return
-        }
-        if !connected {
-            if !isPreview { notice = "请先重新连接"; return }
-            if let index = sessions.firstIndex(of: current) {
-                sessions[index].title = clean
-            }
-            return
-        }
-        runAction {
-            try await self.api!.updateSession(id: current.id, title: clean)
-            try await self.loadRemote()
-        }
-    }
-
     func changeModel(_ model: String) {
         guard let current = selectedSession else { return }
         if !connected {
@@ -356,11 +302,6 @@ final class AgentStore: ObservableObject {
         composerRevision &+= 1
         objectWillChange.send()
         if isPreview {
-            if messages.isEmpty && session.title == "新会话" {
-                let firstLine = text.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? ""
-                let title = String(firstLine.prefix(16))
-                renameSession(title.isEmpty ? "位置分享" : title)
-            }
             messages.append(AgentMessage(id: UUID().uuidString, role: "user", content: clean))
             feedback.sent()
             notice = "本地预览：消息没有发送给 Agent"

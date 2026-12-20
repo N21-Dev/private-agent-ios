@@ -19,11 +19,9 @@ struct ChatPage: View {
                 Composer(vm: vm, focusToken: focusToken, models: onModels)
                     .id(vm.selectedId)
                     .layoutPriority(1)
-            } else if !vm.working {
-                Button(vm.connected ? "新建会话" : "连接 NAS") {
-                    if vm.connected { vm.newSession() } else { onSettings() }
-                }
-                .buttonStyle(.borderedProminent).controlSize(.large).padding()
+            } else if !vm.working && !vm.connected {
+                Button("连接 NAS", action: onSettings)
+                    .buttonStyle(.borderedProminent).controlSize(.large).padding()
             }
         }
         .frame(maxWidth: 720)
