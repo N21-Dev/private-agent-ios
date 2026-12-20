@@ -14,6 +14,7 @@ final class AgentStore: ObservableObject {
     private var drafts: [String: String] = [:]
     private var quotes: [String: String] = [:]
     private var pendingMessage: (session: String, clean: String, clientId: String)?
+    private var sendTail: Task<Void, Never>?
     private var syncTask: Task<Void, Never>?
     private var foreground = false
     private var revision: String?
@@ -119,6 +120,8 @@ final class AgentStore: ObservableObject {
         drafts = [:]
         quotes = [:]
         previewHistory = [:]
+        sendTail?.cancel()
+        sendTail = nil
         pendingMessage = nil
         revision = nil
         loadedSessionId = ""
@@ -307,45 +310,33 @@ final class AgentStore: ObservableObject {
             notice = "本地预览：消息没有发送给 Agent"
             return
         }
-        if working && connected {
-            let clientId = UUID().uuidString
-            Task { [weak self] in
-                guard let self else { return }
-                do {
-                    try await self.api!.send(sessionId: session.id, text: clean, clientMessageId: clientId,
-                                             preset: self.presets.entries[session.model], attachments: files)
-                    self.feedback.sent()
-                } catch {
-                    self.drafts[session.id] = text
-                    self.attachments = files
-                    self.notice = (error as? ApiError)?.message ?? error.localizedDescription
-                }
-            }
-            return
-        }
-        runAction(onError: {
-            let existing = self.drafts[session.id] ?? ""
-            let combined = [text, existing].filter { !$0.isBlank }.joined(separator: "\n")
-            self.drafts[session.id] = combined
-            self.quotes[session.id] = reference
-            if self.selectedId == session.id && self.location == nil { self.location = attached }
-        }) {
-            let clientId: String
-            if let pending = self.pendingMessage, pending.session == session.id, pending.clean == clean {
-                clientId = pending.clientId
-            } else {
-                clientId = UUID().uuidString
-            }
+        // Only serialize HTTP submissions, not model replies or the long poll.
+        guard let client = api else { return }
+        let previous = sendTail
+        let preset = presets.entries[session.model]
+        sendTail = Task { [weak self] in
+            await previous?.value
+            guard let self, !Task.isCancelled, self.api === client, self.selectedId == session.id else { return }
+            let pending = self.pendingMessage
+            let key = (pending?.session == session.id && pending?.clean == clean) ? pending?.clientId : nil
+            let clientId = key ?? UUID().uuidString
             self.pendingMessage = (session.id, clean, clientId)
-            try await self.api!.send(sessionId: session.id, text: clean, clientMessageId: clientId,
-                                     preset: self.presets.entries[session.model], attachments: files)
-            self.pendingMessage = nil
-            self.feedback.sent()
-            // 即使前台同步已开启，也立即读取一次，避免新消息等到长轮询结束。
             do {
-                try await self.loadRemote()
+                try await client.send(sessionId: session.id, text: clean, clientMessageId: clientId,
+                                      preset: preset, attachments: files)
+                guard self.api === client else { return }
+                self.pendingMessage = nil
+                self.feedback.sent()
+                self.resumeSync()
             } catch {
-                self.notice = "消息已接收，刷新暂时失败：\((error as? ApiError)?.message ?? error.localizedDescription)"
+                guard self.api === client, self.selectedId == session.id else { return }
+                let existing = self.drafts[session.id] ?? ""
+                self.drafts[session.id] = [text, existing].filter { !$0.isBlank }.joined(separator: "\n")
+                if self.quote.isEmpty { self.quote = reference }
+                if self.location == nil { self.location = attached }
+                self.attachments.insert(contentsOf: files, at: 0)
+                self.feedback.reject()
+                self.notice = (error as? ApiError)?.message ?? error.localizedDescription
             }
         }
     }

@@ -22,6 +22,8 @@ struct Composer: View {
     private var hasContent: Bool { !vm.draft.isBlank || vm.location != nil || !vm.attachments.isEmpty }
     private var hint: String {
         if type.isAccessibilitySize { return vm.isPreview ? "预览" : "消息" }
+        if !vm.isPreview, let last = vm.messages.last, last.role == "assistant",
+           last.status == "running" || last.status == "queued" { return "可随时插话或修改要求" }
         return vm.isPreview ? "输入消息（仅本地）" : "给私人助手发消息"
     }
     private var motion: Animation? { reduceMotion ? nil : .snappy(duration: 0.23) }

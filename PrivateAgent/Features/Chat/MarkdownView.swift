@@ -262,15 +262,21 @@ struct MarkdownView: View {
                 .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
                 .textSelection(.enabled)
         case .table(let table):
+            // Resolve column widths before measuring any row. A Grid inside a
+            // horizontal ScrollView can otherwise measure unwrapped text first.
+            let widths = table.header.indices.map { index -> CGFloat in
+                let longest = table.rows.reduce(table.header[index].count) { max($0, $1[index].count) }
+                return maxCellWidth * min(1, max(0.31, CGFloat(longest) / 9))
+            }
             ScrollView(.horizontal) {
-                Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
-                    tableRow(table.header, alignments: table.alignments)
+                VStack(alignment: .leading, spacing: 0) {
+                    tableRow(table.header, alignments: table.alignments, widths: widths)
                         .fontWeight(.semibold)
                         .background(Color(uiColor: .secondarySystemBackground))
                         .accessibilityAddTraits(.isHeader)
                     ForEach(table.rows.indices, id: \.self) { index in
-                        Divider().gridCellUnsizedAxes(.horizontal)
-                        tableRow(table.rows[index], alignments: table.alignments)
+                        Divider()
+                        tableRow(table.rows[index], alignments: table.alignments, widths: widths)
                     }
                 }
                 .font(.subheadline.monospacedDigit())
@@ -289,16 +295,18 @@ struct MarkdownView: View {
         }
     }
 
-    private func tableRow(_ cells: [String], alignments: [TextAlignment]) -> some View {
-        GridRow(alignment: .top) {
+    private func tableRow(_ cells: [String], alignments: [TextAlignment], widths: [CGFloat]) -> some View {
+        HStack(alignment: .top, spacing: 0) {
             ForEach(cells.indices, id: \.self) { index in
                 let alignment = alignments[index]
                 Text(inline(parseInline(cells[index])))
                     .multilineTextAlignment(alignment)
                     .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: maxCellWidth, alignment: alignment == .trailing ? .trailing :
+                    .lineLimit(nil)
+                    .frame(width: widths[index], alignment: alignment == .trailing ? .trailing :
                             (alignment == .center ? .center : .leading))
                     .padding(.horizontal, 7).padding(.vertical, 8)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
