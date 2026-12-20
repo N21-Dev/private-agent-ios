@@ -150,7 +150,7 @@ struct ModelsPage: View {
                         Text(label)
                         if label != id { Text(id).font(.caption).foregroundStyle(.secondary) }
                         if presets.defaultId == id {
-                            Label("新会话默认", systemImage: "star.fill").font(.caption).foregroundStyle(.secondary)
+                            Label("默认模型", systemImage: "star.fill").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     Spacer()
@@ -205,7 +205,7 @@ private struct ModelEditor: View {
             } header: { Text("生成参数") } footer: {
                 Text("温度 0–2，最大输出 1–1,048,576 tokens。留空使用模型默认值。")
             }
-            Toggle("作为新会话默认模型", isOn: $makeDefault)
+            Toggle("设为默认模型", isOn: $makeDefault)
             if let preset {
                 Button("移除本机预设", role: .destructive) { removing = true }
                     .confirmationDialog("移除本机预设？", isPresented: $removing, titleVisibility: .visible) {

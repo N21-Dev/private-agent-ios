@@ -241,16 +241,11 @@ final class AgentStore: ObservableObject {
     private func loadRemote(waitForChanges: Bool = false) async throws {
         guard let client = api else { return }
         let id = selectedId
-        let workspace: RemoteWorkspace
-        if let revision {
-            let waiting = waitForChanges && id == loadedSessionId
-            guard let update = try await client.sync(preferredId: id, after: waiting ? revision : nil,
-                                                     baseline: waiting ? AgentSnapshot(messages: messages) : nil)
-            else { return }
-            workspace = update
-        } else {
-            workspace = try await client.workspace(preferredId: id)
-        }
+        // 单主会话：首屏和增量都走 /v1/sync，主会话编号由后端固定返回。
+        let waiting = waitForChanges && id == loadedSessionId && revision != nil
+        guard let workspace = try await client.sync(preferredId: id, after: waiting ? revision : nil,
+                                                   baseline: waiting ? AgentSnapshot(messages: messages) : nil)
+        else { return }
         try Task.checkCancellation()
         guard api === client, selectedId == id else { return }
         apply(workspace)

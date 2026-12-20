@@ -112,9 +112,11 @@ final class ReplyAlerts: NSObject, ObservableObject, UNUserNotificationCenterDel
             let config = store.load()
             if config.token.isBlank { return }
             do {
-                let snapshot = try await AgentApi(baseUrl: config.url, token: config.token).snapshot(sessionId: session)
-                if !Task.isCancelled, alerts.session == session, alerts.lastId == before, store.load() == config {
-                    alerts.observe(id: session, messages: snapshot.messages)
+                let client = AgentApi(baseUrl: config.url, token: config.token)
+                // 单主会话：用 /v1/sync 取后端固定的主会话，上次记住的旧编号也会被纠正。
+                if let workspace = try await client.sync(preferredId: session),
+                   !Task.isCancelled, alerts.session == session, alerts.lastId == before, store.load() == config {
+                    alerts.observe(id: workspace.selectedId, messages: workspace.snapshot.messages)
                 }
             } catch {
                 success = false

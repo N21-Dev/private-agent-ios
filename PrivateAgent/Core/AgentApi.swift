@@ -201,18 +201,6 @@ final class AgentApi: Sendable {
         return AgentSnapshot(messages: messages)
     }
 
-    func createSession(model: String) async throws -> String {
-        let result = try await request("POST", "/v1/sessions", body: ["model": model])
-        guard let id = result["id"] as? String else { throw ApiError("响应缺少 id") }
-        return id
-    }
-
-    func forkSession(id: String) async throws -> String {
-        let result = try await request("POST", "/v1/sessions/\(segment(id))/fork", body: [:])
-        guard let newId = result["id"] as? String else { throw ApiError("响应缺少 id") }
-        return newId
-    }
-
     func updateSession(id: String, title: String? = nil, model: String? = nil) async throws {
         var body: [String: Any] = [:]
         if let title { body["title"] = title }
