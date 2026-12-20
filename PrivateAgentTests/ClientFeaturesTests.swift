@@ -3,6 +3,18 @@ import XCTest
 @testable import PrivateAgent
 
 final class ClientFeaturesTests: XCTestCase {
+    func testJumpControlStability() {
+        func view(_ gap: CGFloat) -> ChatViewport {
+            ChatViewport(frame: CGRect(x: 0, y: gap - 680, width: 355, height: 1000), visibleHeight: 320)
+        }
+        XCTAssertFalse(view(20).needsJumpButton(wasVisible: false))
+        XCTAssertTrue(view(55).needsJumpButton(wasVisible: false))
+        XCTAssertTrue(view(20).needsJumpButton(wasVisible: true))
+        XCTAssertFalse(view(10).needsJumpButton(wasVisible: true))
+        XCTAssertTrue(view(-350).shouldFollow(from: view(0), preview: false))
+        XCTAssertFalse(view(-360).shouldFollow(from: view(-350), preview: false))
+    }
+
     func testLimitsModelOptions() {
         XCTAssertTrue(validModel("example", temperature: "", tokens: ""))
         XCTAssertTrue(validModel("example", temperature: "0.2", tokens: "8192"))

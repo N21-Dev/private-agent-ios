@@ -73,17 +73,23 @@ struct ChatViewport: Equatable, Sendable {
     let visibleHeight: CGFloat
     let atBottom: Bool
     private let pastEnd: Bool
+    private let distance: CGFloat
 
     init(frame: CGRect, visibleHeight: CGFloat) {
         self.contentHeight = frame.height
         self.visibleHeight = visibleHeight
         pastEnd = frame.height > 0 && frame.maxY <= 0
+        distance = frame.maxY - visibleHeight
         atBottom = !pastEnd && frame.maxY <= visibleHeight + 12
+    }
+
+    func needsJumpButton(wasVisible: Bool) -> Bool {
+        !pastEnd && distance > (wasVisible ? 12 : 48)
     }
 
     func shouldFollow(from previous: ChatViewport?, preview: Bool) -> Bool {
         guard !atBottom, visibleHeight > 0, contentHeight > 0 else { return false }
-        if pastEnd { return true }
+        if pastEnd { return previous?.pastEnd != true }
         guard let previous else { return !preview }
         return previous.atBottom && (contentHeight != previous.contentHeight || visibleHeight != previous.visibleHeight)
     }
@@ -99,8 +105,8 @@ private struct MessageList: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            VStack(spacing: 0) {
-                transcript(proxy)
+            // Keep scroll geometry independent of the jump control.
+            transcript(proxy).overlay(alignment: .bottomTrailing) {
                 if showJump {
                     ToolButton(icon: "arrow.down", label: "回到最新消息", size: 17) {
                         vm.feedback.select()
@@ -108,7 +114,7 @@ private struct MessageList: View {
                             scrollToLatest(proxy)
                         }
                     }
-                    .floatingSurface(Circle()).padding(.top, 4)
+                    .floatingSurface(Circle()).padding(.trailing, 14).padding(.bottom, 6)
                     .transition(.opacity)
                 }
             }
@@ -145,7 +151,7 @@ private struct MessageList: View {
                 guard current.visibleHeight > 0, current.contentHeight > 0 else { return }
                 let follow = current.shouldFollow(from: viewport, preview: vm.isPreview)
                 viewport = current
-                showJump = !current.atBottom && !follow
+                showJump = !follow && current.needsJumpButton(wasVisible: showJump)
                 if follow { scrollRequest += 1 }
             }
         }
@@ -161,7 +167,7 @@ private struct MessageList: View {
         // Coalesce the send and keyboard resize, then target a real row in the updated stack.
         .task(id: scrollRequest) {
             guard scrollRequest > 0 else { return }
-            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(35))
             guard !Task.isCancelled else { return }
             scrollToLatest(proxy)
         }

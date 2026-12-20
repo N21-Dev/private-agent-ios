@@ -3,10 +3,9 @@ import SwiftUI
 struct ElapsedTicker<Content: View>: View {
     let start: Double
     @ViewBuilder let content: (Int) -> Content
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1, paused: scenePhase != .active)) { _ in
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
             content(max(0, Int(ProcessInfo.processInfo.systemUptime - start)))
         }
     }
