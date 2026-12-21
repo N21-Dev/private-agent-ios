@@ -355,6 +355,9 @@ final class AgentStore: ObservableObject {
                     let id = self.selectedId
                     try await self.loadRemote(waitForChanges: true)
                     try Task.checkCancellation()
+                    if failures > 0 && self.notice == "网络中断，正在自动重连" {
+                        self.notice = "已重新连接"
+                    }
                     failures = 0
                     if id == self.selectedId, self.messages.hasNewReply(before: before) {
                         self.feedback.confirm()
@@ -365,13 +368,18 @@ final class AgentStore: ObservableObject {
                     guard !Task.isCancelled else { return }
                     failures += 1
                     let status = (error as? ApiError)?.statusCode
-                    if failures >= 3 || status == 401 || status == 403 {
+                    if status == 401 || status == 403 {
                         self.connected = false
                         self.notice = "同步中断，请重新连接"
                         self.syncTask = nil
                         return
                     }
-                    try? await Task.sleep(for: .seconds(failures))
+                    // Retry reads only. Never replay a POST with unknown delivery status.
+                    if failures == 3 {
+                        self.notice = "网络中断，正在自动重连"
+                        self.revision = nil
+                    }
+                    try? await Task.sleep(for: .seconds(min(failures, 15)))
                 }
             }
         }
