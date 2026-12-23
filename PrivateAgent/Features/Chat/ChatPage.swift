@@ -119,14 +119,13 @@ private struct MessageList: View {
 
     private func jumpToLatest(_ proxy: ScrollViewProxy) {
         vm.feedback.select()
-        let before = viewport
         withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
             scrollToLatest(proxy)
         }
-        // 兜底：动画滚动完全没有产生位移时直接跳一次，避免按钮看着“没反应”。
+        // 兜底：动画滚动没把我们带到最底时，再直接跳一次，避免按钮看着“没反应”。
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(420))
-            guard viewport == before else { return }
+            guard viewport?.atBottom != true else { return }
             scrollToLatest(proxy)
         }
     }
