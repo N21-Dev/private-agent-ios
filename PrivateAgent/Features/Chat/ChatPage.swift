@@ -100,6 +100,7 @@ private struct MessageList: View {
     @State private var scrollRequest = 0
     @State private var viewport: ChatViewport?
     @State private var showJump = false
+    private static let bottomAnchor = "transcript-bottom"
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -107,10 +108,7 @@ private struct MessageList: View {
             transcript(proxy).overlay(alignment: .bottomTrailing) {
                 if showJump {
                     ToolButton(icon: "arrow.down", label: "回到最新消息", size: 17) {
-                        vm.feedback.select()
-                        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
-                            scrollToLatest(proxy)
-                        }
+                        jumpToLatest(proxy)
                     }
                     .floatingSurface(Circle()).padding(.trailing, 14).padding(.bottom, 6)
                     .transition(.opacity)
@@ -119,29 +117,46 @@ private struct MessageList: View {
         }
     }
 
+    private func jumpToLatest(_ proxy: ScrollViewProxy) {
+        vm.feedback.select()
+        let before = viewport
+        withAnimation(reduceMotion ? nil : .smooth(duration: 0.28)) {
+            scrollToLatest(proxy)
+        }
+        // 兜底：动画滚动完全没有产生位移时直接跳一次，避免按钮看着“没反应”。
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(420))
+            guard viewport == before else { return }
+            scrollToLatest(proxy)
+        }
+    }
+
     private func scrollToLatest(_ proxy: ScrollViewProxy) {
-        guard let last = vm.messages.last else { return }
-        proxy.scrollTo(last.id, anchor: .bottom)
+        proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
     }
 
     private func transcript(_ proxy: ScrollViewProxy) -> some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
-                ForEach(vm.messages) { msg in
-                    VStack(alignment: .leading, spacing: 0) {
-                        if msg.role == "user" {
-                            UserBubble(text: msg.content)
-                        } else {
-                            AnswerView(message: msg, preview: vm.isPreview, canQuote: vm.canEdit, feedback: vm.feedback) {
-                                vm.feedback.select()
-                                vm.quote = msg.content
-                                focusToken += 1
+            VStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 22) {
+                    ForEach(vm.messages) { msg in
+                        VStack(alignment: .leading, spacing: 0) {
+                            if msg.role == "user" {
+                                UserBubble(text: msg.content)
+                            } else {
+                                AnswerView(message: msg, preview: vm.isPreview, canQuote: vm.canEdit, feedback: vm.feedback) {
+                                    vm.feedback.select()
+                                    vm.quote = msg.content
+                                    focusToken += 1
+                                }
                             }
                         }
                     }
                 }
+                .padding(.horizontal, 20).padding(.top, 18)
+                // 常驻锚点：懒加载里最后一条可能没被实例化，scrollTo(last.id) 会静默失效。
+                Color.clear.frame(height: 1).id(Self.bottomAnchor)
             }
-            .padding(.horizontal, 20).padding(.top, 18)
             .onGeometryChange(for: ChatViewport.self) { geo in
                 ChatViewport(frame: geo.frame(in: .scrollView),
                              visibleHeight: geo.bounds(of: .scrollView)?.height ?? 0)
